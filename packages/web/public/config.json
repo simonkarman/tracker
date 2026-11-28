@@ -1,0 +1,5 @@
+{
+  "apiBase": "https://tracker.aws.karman.dev",
+  "cognitoDomain": "https://tracker-simonkarman.auth.eu-west-1.amazoncognito.com",
+  "clientId": "SET-BY-DEPLOY"
+}

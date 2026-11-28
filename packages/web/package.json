@@ -1,0 +1,16 @@
+{
+  "name": "@tracker/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@tracker/core": "*"
+  },
+  "devDependencies": {
+    "vite": "8.4.0"
+  }
+}

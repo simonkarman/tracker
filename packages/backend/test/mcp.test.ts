@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { APIGatewayProxyEventV2 } from 'aws-lambda';
+import { createHandler as mcpHandler } from '../src/mcp/handler.ts';
+import { createHandler as apiHandler } from '../src/api/handler.ts';
+import { MemoryStore } from '../src/store/memory.ts';
+import { hashKey } from '../src/keys.ts';
+
+const KEY = 'trk_test-key';
+
+async function setup() {
+  const store = new MemoryStore();
+  await store.putSettings({
+    id: 'kmr', name: 'KMR Tracker', owner: 'simon', description: 'A cube.', context: 'Simon decides.',
+    sessionTypes: [{ id: 'car', name: 'Car', minutes: 25, style: 'One question at a time.' }, { id: 'desk', name: 'Desk', minutes: 120, style: 'Lists are fine.' }],
+    defaultCapacity: { car: 6, desk: 2 },
+  });
+  await store.putHarness({ trackerId: 'kmr', id: 'claude', name: 'Claude', keyHash: hashKey(KEY), keyHint: '-key', createdAt: '2026-11-28', launch: { kind: 'url', template: '{prompt}' }, context: 'Use Claude Docs.' });
+  return store;
+}
+
+const event = (method: string, path: string, body?: unknown, key: string | undefined = KEY) => ({
+  rawPath: path, headers: key ? { authorization: `Bearer ${key}` } : {},
+  requestContext: { http: { method } }, body: body === undefined ? undefined : JSON.stringify(body), isBase64Encoded: false,
+}) as unknown as APIGatewayProxyEventV2;
+
+let nextId = 1;
+const rpc = (method: string, params?: unknown) => ({ jsonrpc: '2.0', id: nextId++, method, params });
+const call = async (h: ReturnType<typeof mcpHandler>, name: string, args: unknown) => {
+  const r = await h(event('POST', '/mcp', rpc('tools/call', { name, arguments: args })));
+  const body = JSON.parse(r.body!);
+  return { text: body.result.content[0].text as string, isError: !!body.result.isError };
+};
+
+test('rejects requests without a valid key', async () => {
+  const h = mcpHandler(() => new MemoryStore());
+  const r = await h(event('POST', '/mcp', rpc('initialize'), undefined));
+  assert.equal(r.statusCode, 401);
+});
+
+test('initialize, list tools, notifications', async () => {
+  const store = await setup();
+  const h = mcpHandler(() => store);
+  const init = JSON.parse((await h(event('POST', '/mcp', rpc('initialize', { protocolVersion: '2025-06-18' })))).body!);
+  assert.equal(init.result.protocolVersion, '2025-06-18');
+  assert.match(init.result.instructions, /KMR Tracker/);
+  const note = await h(event('POST', '/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' }));
+  assert.equal(note.statusCode, 202);
+  const tools = JSON.parse((await h(event('POST', '/mcp', rpc('tools/list')))).body!);
+  assert.ok(tools.result.tools.some((t: { name: string }) => t.name === 'start_session'));
+  assert.equal((await h(event('GET', '/mcp'))).statusCode, 405);
+});
+
+test('a full session through the tools', async () => {
+  const store = await setup();
+  const h = mcpHandler(() => store);
+  const epic = JSON.parse((await call(h, 'create_item', { parentId: null, level: 'epic', fields: { title: 'Story', context: 'Rarity is frequency.' } })).text);
+  const feat = JSON.parse((await call(h, 'create_item', { parentId: epic.created, level: 'feature', fields: { title: 'Aldous graves', childOrder: 'ordered' } })).text);
+  const t1 = JSON.parse((await call(h, 'create_item', { parentId: feat.created, level: 'task', fields: { title: 'Rework Aldous', sessionType: 'car' } })).text);
+  const t2 = JSON.parse((await call(h, 'create_item', { parentId: feat.created, level: 'task', fields: { title: 'Second grave', sessionType: 'car' } })).text);
+
+  const bad = await call(h, 'create_item', { parentId: epic.created, level: 'task', fields: { title: 'Wrong level' } });
+  assert.equal(bad.isError, true);
+
+  const ready = JSON.parse((await call(h, 'list_ready', { sessionType: 'car' })).text);
+  assert.deepEqual(ready.map((r: { id: string }) => r.id), [t1.created]);
+
+  const brief = (await call(h, 'start_session', { itemId: t1.created, sessionType: 'car' })).text;
+  assert.match(brief, /## Session type: Car/);
+  assert.match(brief, /Rarity is frequency/);
+  const sid = `${t1.created}~1`;
+  assert.match(brief, new RegExp(sid.replace('~', '~')));
+
+  const sub = JSON.parse((await call(h, 'create_item', { parentId: t1.created, level: 'subtask', fields: { title: 'Retell the story' } })).text);
+  assert.ok(sub.created.startsWith('s-'));
+
+  const item = JSON.parse((await call(h, 'get_item', { id: t1.created })).text);
+  assert.equal(item.status, 'in_progress');
+  const stale = await call(h, 'update_item', { id: t1.created, fields: { outcome: 'x' }, expectedVersion: 1 });
+  assert.equal(stale.isError, true);
+  await call(h, 'update_item', { id: t1.created, fields: { outcome: 'Section added.', status: 'done' }, expectedVersion: item.version });
+  assert.equal((await call(h, 'end_session', { sessionId: sid })).text, 'Session closed.');
+
+  const after = JSON.parse((await call(h, 'list_ready', {})).text);
+  assert.ok(after.some((r: { id: string }) => r.id === t2.created));
+  const loop = await call(h, 'add_dependency', { itemId: epic.created, dependsOnId: t2.created });
+  assert.equal(loop.isError, true);
+  const guide = await call(h, 'read_guide', { id: 'finish-session' });
+  assert.match(guide.text, /# Finish a session/);
+});
+
+test('web API: tracker, items and harness keys', async () => {
+  const store = await setup();
+  const h = apiHandler(() => store, 'kmr');
+  const created = await h(event('POST', '/api/items', { parentId: null, level: 'epic', fields: { title: 'Art' } }));
+  assert.equal(created.statusCode, 201);
+  const id = JSON.parse(created.body!).id;
+  const patched = await h(event('PATCH', `/api/items/${id}`, { fields: { description: 'Mood boards.' }, expectedVersion: 1 }));
+  assert.equal(JSON.parse(patched.body!).version, 2);
+  const conflict = await h(event('PATCH', `/api/items/${id}`, { fields: { description: 'x' }, expectedVersion: 1 }));
+  assert.equal(conflict.statusCode, 409);
+  const harness = JSON.parse((await h(event('POST', '/api/harnesses', { id: 'codex', name: 'Codex', launch: { kind: 'command', template: 'codex "{prompt}"' } }))).body!);
+  assert.match(harness.key, /^trk_/);
+  const t = JSON.parse((await h(event('GET', '/api/tracker'))).body!);
+  assert.equal(t.tracker.items.length, 1);
+  assert.ok(t.tracker.harnesses.every((x: Record<string, unknown>) => !('keyHash' in x)));
+  await h(event('POST', '/api/harnesses/codex/revoke'));
+  const m = mcpHandler(() => store);
+  assert.equal((await m(event('POST', '/mcp', rpc('ping'), harness.key))).statusCode, 401);
+});

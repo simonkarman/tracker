@@ -1,0 +1,201 @@
+import * as path from 'node:path';
+import { CfnOutput, Duration, RemovalPolicy, Stack, Tags, type StackProps } from 'aws-cdk-lib';
+import { CorsHttpMethod, HttpApi, HttpMethod, HttpStage } from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import { Certificate } from 'aws-cdk-lib/aws-certificatemanager';
+import {
+  AllowedMethods, CachePolicy, CacheHeaderBehavior, CacheQueryStringBehavior, CacheCookieBehavior, Distribution, HttpVersion,
+  OriginProtocolPolicy, OriginRequestPolicy, PriceClass, S3OriginAccessControl, Signing, ViewerProtocolPolicy,
+} from 'aws-cdk-lib/aws-cloudfront';
+import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
+import { OAuthScope, UserPool, UserPoolClient } from 'aws-cdk-lib/aws-cognito';
+import { AttributeType, Billing, TableV2 } from 'aws-cdk-lib/aws-dynamodb';
+import { Effect, ManagedPolicy, PolicyDocument, PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
+import { Architecture, Runtime } from 'aws-cdk-lib/aws-lambda';
+import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
+import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { AaaaRecord, ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
+import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
+import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
+import type { Construct } from 'constructs';
+import { config, domainName, n } from './config.ts';
+
+export interface TrackerStackProps extends StackProps { certificateArn: string }
+
+const root = path.resolve(import.meta.dirname, '../..');
+
+/**
+ * Stack "tracker" in eu-west-1. Every AWS resource that has a name gets an explicit "tracker-*" name.
+ *
+ *   tracker.aws.karman.dev  ->  CloudFront
+ *     /         -> S3 (the web app)
+ *     /api/*    -> HTTP API -> tracker-api Lambda (Cognito JWT checked by API Gateway)
+ *     /mcp      -> HTTP API -> tracker-mcp Lambda (harness key checked in the Lambda)
+ */
+export class TrackerStack extends Stack {
+  constructor(scope: Construct, id: string, props: TrackerStackProps) {
+    super(scope, id, props);
+
+    // ---------- data ----------
+    const table = new TableV2(this, 'Table', {
+      tableName: n('data'),
+      partitionKey: { name: 'pk', type: AttributeType.STRING },
+      sortKey: { name: 'sk', type: AttributeType.STRING },
+      billing: Billing.onDemand(),
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      deletionProtection: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+      globalSecondaryIndexes: [{
+        indexName: n('key-index'),
+        partitionKey: { name: 'gsi1pk', type: AttributeType.STRING },
+        sortKey: { name: 'gsi1sk', type: AttributeType.STRING },
+      }],
+    });
+
+    // ---------- functions ----------
+    const fn = (name: string, entry: string, access: 'read-write') => {
+      const logGroup = new LogGroup(this, `${pascal(name)}Logs`, {
+        logGroupName: n(`${name}-logs`), retention: RetentionDays.THREE_MONTHS, removalPolicy: RemovalPolicy.DESTROY,
+      });
+      const role = new Role(this, `${pascal(name)}Role`, {
+        roleName: n(`${name}-role`),
+        assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
+        managedPolicies: [ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole')],
+        inlinePolicies: {
+          [n(`${name}-data`)]: new PolicyDocument({
+            statements: [new PolicyStatement({
+              effect: Effect.ALLOW,
+              actions: access === 'read-write'
+                ? ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query']
+                : ['dynamodb:GetItem', 'dynamodb:Query'],
+              resources: [table.tableArn, `${table.tableArn}/index/*`],
+            })],
+          }),
+        },
+      });
+      return new NodejsFunction(this, `${pascal(name)}Function`, {
+        functionName: n(name),
+        entry: path.join(root, entry),
+        handler: 'handler',
+        runtime: Runtime.NODEJS_22_X,
+        architecture: Architecture.ARM_64,
+        memorySize: 512,
+        timeout: Duration.seconds(15),
+        role,
+        logGroup,
+        projectRoot: root,
+        depsLockFilePath: path.join(root, 'package-lock.json'),
+        environment: { TABLE_NAME: table.tableName, TRACKER_ID: config.trackerId, NODE_OPTIONS: '--enable-source-maps' },
+        bundling: { format: OutputFormat.ESM, target: 'node22', minify: true, sourceMap: true, mainFields: ['module', 'main'],
+          banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" },
+      });
+    };
+    const mcpFn = fn('mcp', 'packages/backend/src/mcp/handler.ts', 'read-write');
+    const apiFn = fn('api', 'packages/backend/src/api/handler.ts', 'read-write');
+
+    // ---------- login for the web app ----------
+    const userPool = new UserPool(this, 'UserPool', {
+      userPoolName: n('users'),
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    userPool.addDomain('UserPoolDomain', { cognitoDomain: { domainPrefix: config.cognitoDomainPrefix } });
+    const webUrl = `https://${domainName}/`;
+    const client = new UserPoolClient(this, 'WebClient', {
+      userPool,
+      userPoolClientName: n('web'),
+      generateSecret: false,
+      authFlows: {},
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, OAuthScope.PROFILE],
+        callbackUrls: [webUrl, `${config.localDevOrigin}/`],
+        logoutUrls: [webUrl, `${config.localDevOrigin}/`],
+      },
+      accessTokenValidity: Duration.hours(1),
+      idTokenValidity: Duration.hours(1),
+      refreshTokenValidity: Duration.days(30),
+    });
+
+    // ---------- HTTP API ----------
+    const api = new HttpApi(this, 'HttpApi', {
+      apiName: n('http-api'),
+      createDefaultStage: false,
+      corsPreflight: {
+        allowOrigins: [config.localDevOrigin],
+        allowHeaders: ['authorization', 'content-type'],
+        allowMethods: [CorsHttpMethod.ANY],
+        maxAge: Duration.hours(1),
+      },
+    });
+    new HttpStage(this, 'DefaultStage', { httpApi: api, stageName: '$default', autoDeploy: true, throttle: { rateLimit: 20, burstLimit: 40 } });
+    const authorizer = new HttpJwtAuthorizer('WebAuthorizer', `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`, {
+      authorizerName: n('web-authorizer'),
+      jwtAudience: [client.userPoolClientId],
+    });
+    const apiIntegration = new HttpLambdaIntegration('ApiIntegration', apiFn);
+    for (const method of [HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE]) {
+      api.addRoutes({ path: '/api/{proxy+}', methods: [method], integration: apiIntegration, authorizer });
+    }
+    api.addRoutes({ path: '/mcp', methods: [HttpMethod.POST, HttpMethod.GET, HttpMethod.DELETE], integration: new HttpLambdaIntegration('McpIntegration', mcpFn) });
+
+    // ---------- web app ----------
+    const bucket = new Bucket(this, 'WebBucket', {
+      bucketName: n(`web-${this.account}`),
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    const oac = new S3OriginAccessControl(this, 'WebOriginAccessControl', { originAccessControlName: n('web-oac'), signing: Signing.SIGV4_ALWAYS });
+    const apiCache = new CachePolicy(this, 'ApiCachePolicy', {
+      cachePolicyName: n('api-no-cache'),
+      comment: 'No caching; Authorization is in the key only so CloudFront forwards it',
+      minTtl: Duration.seconds(0), defaultTtl: Duration.seconds(0), maxTtl: Duration.seconds(1),
+      headerBehavior: CacheHeaderBehavior.allowList('Authorization'),
+      queryStringBehavior: CacheQueryStringBehavior.all(),
+      cookieBehavior: CacheCookieBehavior.none(),
+    });
+    const apiOrigin = new HttpOrigin(`${api.apiId}.execute-api.${this.region}.amazonaws.com`, { protocolPolicy: OriginProtocolPolicy.HTTPS_ONLY });
+    const apiBehavior = {
+      origin: apiOrigin,
+      viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+      allowedMethods: AllowedMethods.ALLOW_ALL,
+      cachePolicy: apiCache,
+      originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+    };
+    const distribution = new Distribution(this, 'Distribution', {
+      comment: n('web'),
+      domainNames: [domainName],
+      certificate: Certificate.fromCertificateArn(this, 'Certificate', props.certificateArn),
+      defaultRootObject: 'index.html',
+      priceClass: PriceClass.PRICE_CLASS_100,
+      httpVersion: HttpVersion.HTTP2_AND_3,
+      defaultBehavior: {
+        origin: S3BucketOrigin.withOriginAccessControl(bucket, { originAccessControl: oac }),
+        viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: CachePolicy.CACHING_OPTIMIZED,
+      },
+      additionalBehaviors: { '/api/*': apiBehavior, '/mcp': apiBehavior },
+    });
+    Tags.of(distribution).add('Name', n('web'));
+
+    const zone = HostedZone.fromHostedZoneAttributes(this, 'HostedZone', { hostedZoneId: config.hostedZoneId, zoneName: config.zoneName });
+    const target = RecordTarget.fromAlias(new CloudFrontTarget(distribution));
+    new ARecord(this, 'AliasRecord', { zone, recordName: config.subdomain, target });
+    new AaaaRecord(this, 'AliasRecordIpv6', { zone, recordName: config.subdomain, target });
+
+    // ---------- outputs (read by scripts/deploy.sh) ----------
+    new CfnOutput(this, 'Url', { value: webUrl });
+    new CfnOutput(this, 'McpUrl', { value: `https://${domainName}/mcp` });
+    new CfnOutput(this, 'WebBucketName', { value: bucket.bucketName });
+    new CfnOutput(this, 'DistributionId', { value: distribution.distributionId });
+    new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
+    new CfnOutput(this, 'UserPoolClientId', { value: client.userPoolClientId });
+    new CfnOutput(this, 'CognitoDomain', { value: `https://${config.cognitoDomainPrefix}.auth.${this.region}.amazoncognito.com` });
+  }
+}
+
+const pascal = (s: string) => s.split('-').map((p) => p[0].toUpperCase() + p.slice(1)).join('');

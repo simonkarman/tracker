@@ -1,0 +1,7 @@
+{
+  "app": "npx tsx bin/app.ts",
+  "versionReporting": false,
+  "context": {
+    "@aws-cdk/core:newStyleStackSynthesis": true
+  }
+}

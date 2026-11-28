@@ -1,0 +1,200 @@
+import type { HarnessId, Item, ItemId, Sessions, SessionType, Tracker, WeekCapacity } from './model.ts';
+import { addDays, mondayOf, maxDate } from './dates.ts';
+
+export type BlockReason = 'depends on' | 'parent depends on' | 'comes after';
+export interface Blocker { id: ItemId; reason: BlockReason }
+
+/**
+ * Read-only view over one tracker's items with everything the tool works out:
+ * tree navigation, ready and waiting, estimates, warnings and the forecast.
+ * Nothing in here is stored.
+ */
+export class TrackerView {
+  readonly byId = new Map<ItemId, Item>();
+  private readonly kids = new Map<ItemId | null, Item[]>();
+  private forecastCache?: Map<ItemId, { s: number; e: number }>;
+  private capacityCache?: Map<number, { avail: Sessions; used: Sessions }>;
+
+  constructor(readonly tracker: Tracker, readonly today: string) {
+    for (const i of tracker.items) this.byId.set(i.id, i);
+    for (const i of tracker.items) {
+      const list = this.kids.get(i.parentId) ?? [];
+      list.push(i);
+      this.kids.set(i.parentId, list);
+    }
+    for (const list of this.kids.values()) list.sort((a, b) => a.position - b.position);
+  }
+
+  get(id: ItemId): Item | undefined { return this.byId.get(id); }
+  children(id: ItemId | null): Item[] { return this.kids.get(id) ?? []; }
+  /** Children that are real work (everything but subtasks). */
+  work(id: ItemId | null): Item[] { return this.children(id).filter((c) => c.level !== 'subtask'); }
+  subtasks(id: ItemId): Item[] { return this.children(id).filter((c) => c.level === 'subtask'); }
+  ancestors(i: Item): Item[] {
+    const out: Item[] = [];
+    let p = i.parentId ? this.byId.get(i.parentId) : undefined;
+    while (p) { out.push(p); p = p.parentId ? this.byId.get(p.parentId) : undefined; }
+    return out; // nearest parent first
+  }
+  root(i: Item): Item { const a = this.ancestors(i); return a.length ? a[a.length - 1] : i; }
+  /** A unit of work: no children apart from subtasks. Forecasts are built from units. */
+  isUnit(i: Item): boolean { return i.level !== 'subtask' && this.work(i.id).length === 0; }
+  dependents(id: ItemId): Item[] { return this.tracker.items.filter((x) => x.dependsOn.includes(id)); }
+
+  harnessOf(i: Item): { id: HarnessId; from?: Item } | undefined {
+    if (i.harness) return { id: i.harness };
+    for (const a of this.ancestors(i)) if (a.harness) return { id: a.harness, from: a };
+    return undefined;
+  }
+
+  /** Where Start opens a session: the nearest level that sets one, else the harness default. */
+  destinationOf(i: Item, harnessId: HarnessId): string | undefined {
+    for (const x of [i, ...this.ancestors(i)]) {
+      const d = x.harnessSettings?.[harnessId]?.destination;
+      if (d) return d;
+    }
+    return this.tracker.harnesses.find((h) => h.id === harnessId)?.destination;
+  }
+
+  /** Everything still open that this item waits on: own dependencies, parents' dependencies, and the sibling before it when ordered. */
+  blockers(i: Item): Blocker[] {
+    const out: Blocker[] = [];
+    let n: Item | undefined = i;
+    while (n) {
+      for (const d of n.dependsOn) {
+        const x = this.byId.get(d);
+        if (x && x.status !== 'done') out.push({ id: d, reason: n === i ? 'depends on' : 'parent depends on' });
+      }
+      const p: Item | undefined = n.parentId ? this.byId.get(n.parentId) : undefined;
+      if (p && p.childOrder === 'ordered' && n.level !== 'subtask') {
+        const cur = n;
+        const prev = this.work(p.id).filter((s) => s.position < cur.position).pop();
+        if (prev && prev.status !== 'done') out.push({ id: prev.id, reason: 'comes after' });
+      }
+      n = p;
+    }
+    return out;
+  }
+  isReady(i: Item): boolean { return i.status === 'todo' && this.blockers(i).length === 0; }
+  statusWord(i: Item): 'done' | 'in progress' | 'ready' | 'waiting' {
+    return i.status === 'done' ? 'done' : i.status === 'in_progress' ? 'in progress' : this.isReady(i) ? 'ready' : 'waiting';
+  }
+
+  /** The estimate of a unit; a task without one counts as one session of its type. */
+  estimateOf(i: Item): Sessions | undefined {
+    return i.estimate ?? (i.sessionType ? { [i.sessionType]: 1 } : undefined);
+  }
+  childEstimate(i: Item): Sessions | undefined {
+    const w = this.work(i.id);
+    if (!w.length) return undefined;
+    const sum: Sessions = {};
+    for (const c of w) addInto(sum, c.estimate ?? this.childEstimate(c) ?? this.estimateOf(c) ?? {});
+    return total(sum) ? sum : undefined;
+  }
+  estimateWarning(i: Item): boolean {
+    const c = this.childEstimate(i);
+    if (!i.estimate || !c) return false;
+    return Object.keys(c).some((k) => (c[k] ?? 0) > (i.estimate?.[k] ?? 0));
+  }
+
+  // ---------- forecast ----------
+
+  weekStart(index: number): string { return addDays(mondayOf(this.today), index * 7); }
+  weekIndex(date: string): number {
+    const ms = Date.parse(mondayOf(date) + 'T00:00:00Z') - Date.parse(mondayOf(this.today) + 'T00:00:00Z');
+    return Math.round(ms / (7 * 864e5));
+  }
+  capacity(index: number): { avail: Sessions; used: Sessions } {
+    this.ensureForecast();
+    return this.capacityFor(index);
+  }
+  private capacityFor(index: number) {
+    const cache = (this.capacityCache ??= new Map());
+    let c = cache.get(index);
+    if (!c) {
+      const week: WeekCapacity | undefined = this.tracker.weeks.find((w) => w.week === this.weekStart(index));
+      c = { avail: { ...this.tracker.defaultCapacity, ...(week?.sessions ?? {}) }, used: {} };
+      cache.set(index, c);
+    }
+    return c;
+  }
+
+  /** Fill weekly capacity in tree order, waiting for blockers and planned starts. */
+  private ensureForecast() {
+    if (this.forecastCache) return;
+    const fc = new Map<ItemId, { s: number; e: number }>();
+    this.forecastCache = fc;
+    const busy = new Set<ItemId>();
+    const endWeek = (id: ItemId): number => {
+      const i = this.byId.get(id);
+      if (!i || i.status === 'done') return -1;
+      if (this.isUnit(i)) { schedule(i); return fc.get(id)?.e ?? -1; }
+      let m = -1;
+      for (const c of this.work(id)) m = Math.max(m, endWeek(c.id));
+      return m;
+    };
+    const schedule = (i: Item) => {
+      if (fc.has(i.id) || busy.has(i.id) || i.status === 'done') return;
+      busy.add(i.id);
+      let w = 0;
+      for (const a of [i, ...this.ancestors(i)]) if (a.planned.start) w = Math.max(w, this.weekIndex(a.planned.start));
+      for (const b of this.blockers(i)) w = Math.max(w, endWeek(b.id));
+      const rem: Sessions = { ...(this.estimateOf(i) ?? {}) };
+      if (i.status === 'in_progress') for (const s of i.sessions) if (rem[s.type]) rem[s.type] = (rem[s.type] ?? 0) - 1;
+      if (!total(rem)) { fc.set(i.id, { s: w, e: w }); return; }
+      let first = -1;
+      while (w < 600) {
+        const k = this.capacityFor(w);
+        let took = 0;
+        for (const t of Object.keys(rem)) {
+          const n = Math.min(rem[t] ?? 0, Math.max(0, (k.avail[t] ?? 0) - (k.used[t] ?? 0)));
+          if (n > 0) { k.used[t] = (k.used[t] ?? 0) + n; rem[t] = (rem[t] ?? 0) - n; took += n; }
+        }
+        if (took && first < 0) first = w;
+        if (!total(rem)) break;
+        w++;
+      }
+      fc.set(i.id, { s: first < 0 ? w : first, e: w });
+    };
+    const walk = (id: ItemId | null) => {
+      for (const c of this.children(id)) {
+        if (this.isUnit(c) && c.status !== 'done') schedule(c);
+        walk(c.id);
+      }
+    };
+    walk(null);
+  }
+
+  /** Forecast dates for an item, from its open units. */
+  forecast(i: Item): { start: string; end: string } | undefined {
+    this.ensureForecast();
+    let s = Infinity, e = -1;
+    const walk = (n: Item) => {
+      if (n.status === 'done') return;
+      if (this.isUnit(n)) {
+        const f = this.forecastCache!.get(n.id);
+        if (f && f.s >= 0) { s = Math.min(s, f.s); e = Math.max(e, f.e); }
+      } else this.work(n.id).forEach(walk);
+    };
+    walk(i);
+    if (e < 0) return undefined;
+    return { start: maxDate(this.weekStart(s), this.today), end: addDays(this.weekStart(e), 6) };
+  }
+  runsPastPlannedEnd(i: Item): boolean {
+    if (i.status === 'done' || !i.planned.end) return false;
+    const f = this.forecast(i);
+    return !!f && f.end > i.planned.end;
+  }
+
+  sessionType(id: string | undefined): SessionType | undefined {
+    return this.tracker.sessionTypes.find((t) => t.id === id) ?? this.tracker.sessionTypes[0];
+  }
+}
+
+export function addInto(target: Sessions, add: Sessions): Sessions {
+  for (const k of Object.keys(add)) target[k] = (target[k] ?? 0) + (add[k] ?? 0);
+  return target;
+}
+export function total(s: Sessions | undefined): number {
+  return Object.values(s ?? {}).reduce<number>((a, b) => a + (b ?? 0), 0);
+}

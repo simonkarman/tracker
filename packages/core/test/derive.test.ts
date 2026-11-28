@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { TrackerView, buildBrief, type Item, type Tracker } from '../src/index.ts';
+
+const item = (o: Partial<Item> & Pick<Item, 'id' | 'level' | 'title'>): Item => ({
+  parentId: null, position: 1, childOrder: 'unordered', status: 'todo', dependsOn: [], labels: [],
+  planned: {}, actual: {}, description: '', links: [], sessions: [], comments: [],
+  updatedAt: '2026-11-28T00:00:00Z', updatedBy: 'simon', version: 1, ...o,
+});
+
+const tracker = (items: Item[]): Tracker => ({
+  id: 'kmr', name: 'KMR Tracker', description: 'A cube.', context: 'Simon decides.', owner: 'simon',
+  sessionTypes: [
+    { id: 'car', name: 'Car', minutes: 25, style: 'One question at a time.' },
+    { id: 'desk', name: 'Desk', minutes: 120, style: 'Lists are fine.' },
+  ],
+  defaultCapacity: { car: 6, desk: 2 }, weeks: [],
+  harnesses: [{ id: 'claude', name: 'Claude', keyHint: 'abcd', createdAt: '2026-11-28', launch: { kind: 'url', template: '{prompt}' }, context: 'Use Claude Docs.' }],
+  items,
+});
+
+const items = [
+  item({ id: 'e-story', level: 'epic', title: 'Story', planned: { start: '2026-09-01' }, harness: 'claude', context: 'Rarity is frequency.' }),
+  item({ id: 'f-ald', level: 'feature', title: 'Aldous graves', parentId: 'e-story', childOrder: 'ordered' }),
+  item({ id: 't-1', level: 'task', title: 'Rework Aldous', parentId: 'f-ald', position: 1, sessionType: 'car', estimate: { car: 1 } }),
+  item({ id: 't-2', level: 'task', title: 'Second grave', parentId: 'f-ald', position: 2, sessionType: 'car', estimate: { car: 1 } }),
+  item({ id: 'f-shared', level: 'feature', title: 'Shared cards', parentId: 'e-story', position: 2, dependsOn: ['f-ald'], estimate: { car: 1 } }),
+  item({ id: 't-3', level: 'task', title: 'Otto + Wendel', parentId: 'f-shared', sessionType: 'car', estimate: { car: 2 } }),
+];
+
+test('ready and waiting follow order and dependencies', () => {
+  const v = new TrackerView(tracker(items), '2026-11-28');
+  assert.equal(v.isReady(v.get('t-1')!), true);
+  assert.deepEqual(v.blockers(v.get('t-2')!), [{ id: 't-1', reason: 'comes after' }]);
+  assert.deepEqual(v.blockers(v.get('t-3')!), [{ id: 'f-ald', reason: 'parent depends on' }]);
+});
+
+test('estimate warning when children exceed the parent', () => {
+  const v = new TrackerView(tracker(items), '2026-11-28');
+  assert.equal(v.estimateWarning(v.get('f-shared')!), true);
+  assert.equal(v.estimateWarning(v.get('f-ald')!), false);
+});
+
+test('forecast respects capacity and dependencies', () => {
+  const t = tracker(items);
+  t.defaultCapacity = { car: 1, desk: 0 };
+  const v = new TrackerView(t, '2026-11-28'); // a Saturday; week of 23 Nov
+  assert.deepEqual(v.forecast(v.get('t-1')!), { start: '2026-11-28', end: '2026-11-29' });
+  assert.deepEqual(v.forecast(v.get('t-2')!), { start: '2026-11-30', end: '2026-12-06' });
+  assert.equal(v.forecast(v.get('t-3')!)?.end, '2026-12-20');
+});
+
+test('brief has every layer in order', () => {
+  const v = new TrackerView(tracker(items), '2026-11-28');
+  const b = buildBrief(v, v.get('t-2')!, { sessionId: 't-2~1' });
+  const order = ['# KMR Tracker', '## Guides', '## Session workflow', '## This tracker', '## Harness: Claude', '## Session type: Car', '## Epic: Story', '## Feature: Aldous graves', '## Your task: Second grave'];
+  let last = -1;
+  for (const h of order) { const at = b.indexOf(h); assert.ok(at > last, `${h} out of order`); last = at; }
+  assert.match(b, /1\. Rework Aldous \(t-1, ready\)/);
+  assert.match(b, /still waits on Rework Aldous/);
+});

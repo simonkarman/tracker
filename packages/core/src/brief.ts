@@ -1,0 +1,81 @@
+import type { Item } from './model.ts';
+import type { TrackerView } from './derive.ts';
+import { FRAMEWORK } from './guides.ts';
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+/**
+ * The short intro a harness gets when it connects (MCP initialize instructions).
+ * From the framework, filled in with the tracker's name.
+ */
+export function serverInstructions(trackerName: string): string {
+  return [
+    `This is ${trackerName}, a work tracker. The owner starts and guides every session.`,
+    'To work on an item, call start_session(itemId, sessionType): it returns a brief with all context.',
+    'Guides work like skills: list_guides shows them, read_guide(id) reads one. Read how-it-works once if the tracker is new to you.',
+    'Before every write, tell the owner exactly what you will write and wait for their go.',
+  ].join('\n');
+}
+
+/** The session brief: everything a session needs, in a fixed order (see the "context" guide). */
+export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: string; sessionId?: string } = {}): string {
+  const t = v.tracker;
+  const ty = v.sessionType(opts.sessionType ?? item.sessionType);
+  const harnessId = v.harnessOf(item)?.id;
+  const harness = t.harnesses.find((h) => h.id === harnessId);
+  const anc = v.ancestors(item).reverse();
+  const parent = item.parentId ? v.get(item.parentId) : undefined;
+  const subs = v.subtasks(item.id);
+  const L: string[] = [];
+
+  L.push(`# ${t.name}`);
+  L.push(`You're in ${opts.sessionId ? `session ${opts.sessionId}` : 'a session'} on ${item.level} ${item.id} from ${t.name}.` +
+    (ty ? ` This is a ${ty.name.toLowerCase()} session of about ${ty.minutes} minutes.` : '') + ' The owner started it and guides it.');
+
+  L.push('', '## Guides', 'Guides work like skills. Read one with read_guide(id) when you need it:');
+  for (const g of FRAMEWORK.guides) L.push(`- ${g.id}: ${g.description}`);
+
+  L.push('', '## Session workflow',
+    `1. Outcome. If the description below doesn't say exactly what to make and where it goes, ask the owner. Save the answer with update_item("${item.id}", { description }).`,
+    subs.length
+      ? `2. Steps. Go through the subtasks with the owner and confirm or change them (update_item, or create_item("${item.id}", "subtask", { title })).`
+      : `2. Steps. There are no subtasks yet. Agree the steps with the owner first, and add each with create_item("${item.id}", "subtask", { title }).`,
+    '3. Work. One step at a time. When a step is done: update_item(subtaskId, { status: "done" }).',
+    `4. Finish, only when the owner asks: read_guide("finish-session") and follow it.`,
+    'Before every write, tell the owner exactly what you will write and wait for their go.');
+
+  L.push('', `## This tracker: ${t.name}`, t.description);
+  if (t.context) L.push(t.context);
+
+  const harnessContexts = [harness?.context, ...anc.map((a) => harnessId && a.harnessSettings?.[harnessId]?.context),
+    harnessId && item.harnessSettings?.[harnessId]?.context].filter(Boolean) as string[];
+  if (harness && harnessContexts.length) L.push('', `## Harness: ${harness.name}`, ...harnessContexts);
+
+  if (ty?.style) L.push('', `## Session type: ${ty.name}`, ty.style);
+
+  for (const a of anc) {
+    L.push('', `## ${cap(a.level)}: ${a.title} (${a.id})${a === parent && a.childOrder === 'ordered' ? ', ordered' : ''}`);
+    if (a.description) L.push(a.description);
+    if (a.context) L.push(a.context);
+    if (a === parent) {
+      v.work(a.id).forEach((s, n) => {
+        const pre = a.childOrder === 'ordered' ? `${n + 1}. ` : '- ';
+        L.push(pre + s.title + (s === item ? `: this ${item.level}` :
+          ` (${s.id}, ${v.statusWord(s)})` + (s.status === 'done' && s.outcome ? `: ${s.outcome}` : '')));
+      });
+    }
+  }
+
+  const links = [...anc, item].flatMap((x) => x.links);
+  if (links.length) { L.push('', '## Read first'); for (const l of links) L.push(`- ${l.label}: ${l.url}`); }
+
+  const ns = item.sessions.length;
+  L.push('', `## Your ${item.level}: ${item.title} (${v.statusWord(item)}${ns ? `, ${ns} session${ns > 1 ? 's' : ''} so far` : ''})`,
+    item.description || '(no description yet)');
+  if (item.context) L.push(item.context);
+  if (subs.length) { L.push('Subtasks:'); subs.forEach((s, n) => L.push(`${n + 1}. ${s.title} (${s.id}, ${v.statusWord(s)})`)); }
+  const waits = v.blockers(item);
+  if (waits.length) L.push('Note: this item still waits on ' + waits.map((b) => `${v.get(b.id)?.title} (${b.id}, ${b.reason})`).join(', ') + '.');
+
+  return L.join('\n');
+}
