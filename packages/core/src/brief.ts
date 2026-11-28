@@ -18,10 +18,14 @@ export function serverInstructions(trackerName: string): string {
 }
 
 /** The session brief: everything a session needs, in a fixed order (see the "context" guide). */
-export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: string; sessionId?: string } = {}): string {
+/**
+ * opts.harnessId: the harness actually running the session (from its key). Falls back to the
+ * item's own harness, e.g. when the web app shows a preview.
+ */
+export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: string; sessionId?: string; harnessId?: string } = {}): string {
   const t = v.tracker;
   const ty = v.sessionType(opts.sessionType ?? item.sessionType);
-  const harnessId = v.harnessOf(item)?.id;
+  const harnessId = opts.harnessId ?? v.harnessOf(item)?.id;
   const harness = t.harnesses.find((h) => h.id === harnessId);
   const anc = v.ancestors(item).reverse();
   const parent = item.parentId ? v.get(item.parentId) : undefined;

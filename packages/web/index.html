@@ -8,13 +8,43 @@
   <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="theme-color" content="#1f7a4d">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script>
     try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
   </script>
 </head>
 <body>
-  <header id="top"></header>
-  <main id="app"></main>
+  <header><div class="hw">
+    <div class="hrow">
+      <span class="title"><span class="dot" aria-hidden="true"></span><h1 id="title">Tracker</h1></span>
+      <span class="hr">
+        <span class="sub" id="asof"></span>
+        <button class="x" id="themebtn" data-theme-toggle></button>
+        <span class="menuwrap hidden" id="menuwrap">
+          <button class="x" id="menubtn" data-menu aria-haspopup="true" aria-expanded="false" aria-label="Settings"></button>
+          <span class="menu" id="menu" role="menu">
+            <button role="menuitem" data-view="access">Access</button>
+            <button role="menuitem" data-view="model">Data model</button>
+            <button role="menuitem" data-logout>Sign out</button>
+          </span>
+        </span>
+      </span>
+    </div>
+    <div class="figs" id="figs"></div>
+    <nav id="tabs" aria-label="Views" class="hidden">
+      <button data-view="ready">Ready</button>
+      <button data-view="board">Board</button>
+      <button data-view="timeline">Timeline</button>
+    </nav>
+  </div></header>
+  <main id="main"></main>
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="drawer" aria-label="Item detail"></aside>
+  <div class="dlgscrim" id="dlgscrim"></div>
+  <div class="dlg" id="dlg" role="dialog" aria-modal="true"></div>
+  <div class="toast" id="toast" hidden></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -9,7 +9,7 @@ const obj = (properties: Json, required: string[] = []) => ({ type: 'object', pr
 
 const fieldsSchema = {
   type: 'object',
-  description: 'Fields to set. Any of: title, description, context, outcome, status (todo | in_progress | done), labels, estimate ({ "<sessionType>": n }), planned ({ start, end }), sessionType, harness, harnessSettings, childOrder (ordered | unordered), links ([{ label, url, kind }]), color, parentId, position.',
+  description: 'Fields to set. Any of: title, description, context, outcome, status (todo | in_progress | done), labels, estimate ({ "<sessionType>": n }), planned ({ start, end }), sessionType, harness, harnessSettings, childOrder (ordered | unordered), links ([{ label, url, kind }]), color, parentId, position, actual ({ start, end }: only when logging past work).',
   additionalProperties: true,
 };
 
@@ -74,7 +74,7 @@ export const TOOLS: ToolDef[] = [
     run: async (s, a) => {
       const r = await s.startSession(reqStr(a, 'itemId'), a.sessionType as string | undefined);
       const item = r.view.get(r.item.id)!;
-      return buildBrief(r.view, item, { sessionType: r.item.sessions.at(-1)?.type, sessionId: r.sessionId });
+      return buildBrief(r.view, item, { sessionType: r.item.sessions.at(-1)?.type, sessionId: r.sessionId, harnessId: s.author });
     },
   },
   {
@@ -91,7 +91,7 @@ export const TOOLS: ToolDef[] = [
       const v = await s.view();
       const i = v.get(reqStr(a, 'itemId'));
       if (!i) throw new UserError(`No item ${a.itemId}.`);
-      return buildBrief(v, i, { sessionType: a.sessionType as string | undefined });
+      return buildBrief(v, i, { sessionType: a.sessionType as string | undefined, harnessId: s.author });
     },
   },
   {
@@ -132,6 +132,8 @@ export const TOOLS: ToolDef[] = [
       const v = await s.view();
       const ready = v.tracker.items.filter((i) => v.isUnit(i) && v.isReady(i) &&
         (!a.sessionType || (v.estimateOf(i)?.[a.sessionType as string] ?? 0) > 0 || i.sessionType === a.sessionType));
+      if (!v.tracker.items.length) return 'The tracker has no items yet. Create an epic with create_item (read_guide "new-item" first).';
+      if (!ready.length) return 'Nothing is ready right now' + (a.sessionType ? ` for ${a.sessionType} sessions` : '') + '. find_items with status "in_progress" shows work to continue.';
       return json(ready.map((i) => line(v, i)));
     },
   },

@@ -9,7 +9,7 @@ export class UserError extends Error {}
 /** Fields that can be changed with update_item / PATCH. Everything else is managed by the tracker. */
 export const EDITABLE = [
   'title', 'description', 'context', 'outcome', 'status', 'labels', 'estimate', 'planned', 'sessionType',
-  'harness', 'harnessSettings', 'childOrder', 'links', 'color', 'parentId', 'position',
+  'harness', 'harnessSettings', 'childOrder', 'links', 'color', 'parentId', 'position', 'actual',
 ] as const;
 export type ItemPatch = Partial<Pick<Item, (typeof EDITABLE)[number]>>;
 
@@ -134,7 +134,7 @@ export class TrackerService {
 function applyPatch(item: Item, patch: ItemPatch, today: string) {
   const before = item.status;
   Object.assign(item, patch);
-  if (patch.status && patch.status !== before) {
+  if (patch.status && patch.status !== before && patch.actual === undefined) {
     if (patch.status === 'in_progress') item.actual = { ...item.actual, start: item.actual.start ?? today };
     if (patch.status === 'done') item.actual = { start: item.actual.start ?? today, end: today };
     if (patch.status === 'todo') item.actual = { ...item.actual, end: undefined };

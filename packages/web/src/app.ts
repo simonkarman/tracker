@@ -1,0 +1,567 @@
+import {
+  NEXT_LEVEL, TrackerView, addDays, buildBrief, maxDate, minDate, todayIso, toDate,
+  type Harness, type Item, type Level, type Sessions, type Tracker,
+} from '@tracker/core';
+import modelSource from '@tracker/core/src/model.ts?raw';
+import { Api, ApiError } from './api.ts';
+import { logout, type WebConfig } from './auth.ts';
+import { IC } from './icons.ts';
+
+/* ---------- state ---------- */
+type View = 'ready' | 'board' | 'timeline' | 'access' | 'model';
+type Guide = { id: string; name: string; description: string };
+const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'model'];
+const PALETTE = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
+const KIND = { done: 'Done', doing: 'In progress', ready: 'Ready', wait: 'Waiting' } as const;
+type Kind = keyof typeof KIND;
+
+let api: Api;
+let cfg: WebConfig;
+let tracker: Tracker;
+let guides: Guide[] = [];
+let v: TrackerView;
+let view: View = 'ready';
+let filter = 'all';
+let tlMode: 'epics' | 'detail' = 'epics';
+let hideDone = false;
+let focusId: string | null = null;
+let showSettings = false;
+let drawerId: string | null = null;
+let editing = false;
+let start: { id: string; type: string } | null = null;
+let briefOpen = false;
+let editNext: string | null = null;
+const open = new Set<string>();
+const today = () => todayIso();
+
+const $ = (id: string) => document.getElementById(id)!;
+const esc = (x: unknown) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const fmt = (s?: string, y = true) => s ? toDate(s).toLocaleDateString('en-GB', y ? { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' } : { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+/* ---------- loading ---------- */
+export async function startApp(config: WebConfig) {
+  cfg = config;
+  api = new Api(cfg);
+  bindEvents();
+  await reload();
+  for (const i of tracker.items) if ((i.level === 'epic' && i.status !== 'done') || (i.level !== 'epic' && i.status === 'in_progress')) open.add(i.id);
+  $('tabs').classList.remove('hidden');
+  $('menuwrap').classList.remove('hidden');
+  route();
+}
+
+async function reload() {
+  const r = await api.tracker();
+  tracker = r.tracker;
+  guides = r.framework.guides;
+  v = new TrackerView(tracker, today());
+  $('title').textContent = tracker.name;
+  document.title = tracker.name;
+  figs();
+}
+
+function toast(msg: string) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout((t as unknown as { _t?: number })._t);
+  (t as unknown as { _t?: number })._t = window.setTimeout(() => { t.hidden = true; }, 3500);
+}
+
+/** Run a write, reload, and keep the current screen. */
+async function write(fn: () => Promise<unknown>, done?: string) {
+  try {
+    await fn();
+    if (done) toast(done);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) return;
+    toast(e instanceof ApiError && e.status === 409 ? 'Changed elsewhere. Reloaded; try again.' : e instanceof Error ? e.message : 'Something went wrong.');
+  }
+  await reload();
+  render();
+  if (drawerId && v.get(drawerId)) drawer(drawerId);
+}
+
+/* ---------- derived helpers ---------- */
+const stKind = (i: Item): Kind => i.status === 'done' ? 'done' : i.status === 'in_progress' ? 'doing' : v.isReady(i) ? 'ready' : 'wait';
+const stIcon = (i: Item) => { const k = stKind(i); return `<span class="st ${k}" title="${KIND[k]}" role="img" aria-label="${KIND[k]}">${IC[k]}</span>`; };
+const typeIcon = (id: string) => IC[tracker.sessionTypes.find((t) => t.id === id)?.icon ?? ''] ?? IC.clock;
+const typeIds = () => tracker.sessionTypes.map((t) => t.id);
+const estMini = (e?: Sessions) => e ? typeIds().filter((t) => e[t]).map((t) => `${typeIcon(t)}${e[t]}`).join(' ') : '';
+const estWords = (e?: Sessions) => e ? typeIds().filter((t) => e[t]).map((t) => `${e[t]} ${tracker.sessionTypes.find((x) => x.id === t)?.name.toLowerCase()}`).join(', ') : '';
+const hName = (id?: string) => tracker.harnesses.find((h) => h.id === id)?.name ?? id ?? '';
+function colorOf(i: Item): string {
+  const r = v.root(i);
+  if (r.color) return r.color;
+  const roots = v.children(null);
+  return PALETTE[Math.max(0, roots.indexOf(r)) % PALETTE.length];
+}
+type Bar = { s: string; e: string; k: 'done' | 'doing' | 'plan' };
+function bar(i: Item): Bar | null {
+  if (i.status === 'done') { const s = i.actual.start ?? i.planned.start; return s ? { s, e: i.actual.end ?? i.planned.end ?? s, k: 'done' } : null; }
+  const f = v.forecast(i);
+  if (i.status === 'in_progress') return { s: i.actual.start ?? today(), e: f ? maxDate(f.end, today()) : today(), k: 'doing' };
+  if (f) return { s: f.start, e: f.end, k: 'plan' };
+  return i.planned.start ? { s: i.planned.start, e: i.planned.end ?? i.planned.start, k: 'plan' } : null;
+}
+function own(i: Item): { s: string; e: string } | null {
+  const s = i.actual.start ?? i.planned.start;
+  if (!s) return bar(i);
+  if (i.status === 'done') return { s, e: i.actual.end ?? s };
+  const f = v.forecast(i);
+  return { s, e: i.planned.end ?? (f ? f.end : today()) };
+}
+function span(i: Item): Bar | null {
+  let r = bar(i);
+  for (const c of v.work(i.id)) { const q = span(c); if (q) r = r ? { s: minDate(r.s, q.s), e: maxDate(r.e, q.e), k: r.k } : { ...q }; }
+  return r;
+}
+const warnings = () => tracker.items.filter((i) => v.estimateWarning(i) || v.runsPastPlannedEnd(i)).length;
+
+/* ---------- header ---------- */
+function figs() {
+  const tasks = tracker.items.filter((i) => i.level === 'task');
+  $('figs').innerHTML = `<div><b>${tasks.filter((i) => v.isReady(i)).length}</b>ready</div><div><b>${tasks.filter((i) => i.status === 'in_progress').length}</b>in progress</div>
+    <div><b>${tasks.filter((i) => stKind(i) === 'wait').length}</b>waiting</div><div class="w"><b>${warnings()}</b>warnings</div>`;
+  $('asof').textContent = fmt(today());
+}
+
+/* ---------- ready ---------- */
+const parentTitle = (i: Item) => { const p = i.parentId ? v.get(i.parentId) : undefined; return p && p.level !== 'epic' ? p.title : ''; };
+function rrow(i: Item) {
+  const pt = parentTitle(i);
+  return `<div class="rr"><button class="rrow" data-open="${esc(i.id)}">${stIcon(i)}<span class="t">${pt ? `<span class="pf">${esc(pt)} / </span>` : ''}${esc(i.title)}</span><span class="est">${estMini(v.estimateOf(i))}</span></button>
+    <button class="go" data-start="${esc(i.id)}" aria-label="Start a session on ${esc(i.title)}">${IC.play}${i.status === 'in_progress' ? 'Resume' : 'Start'}</button></div>`;
+}
+function groups(list: Item[]) {
+  const by = new Map<Item, Item[]>();
+  for (const i of list) { const e = v.root(i); by.set(e, [...(by.get(e) ?? []), i]); }
+  return `<div class="cols">${[...by].map(([e, l]) => `<section class="grp"><h3>${esc(e.title)}</h3>${l.map(rrow).join('')}</section>`).join('')}</div>`;
+}
+function vReady() {
+  if (!tracker.items.length) return `<p class="empty">The tracker is empty. Add an epic on the Board, or ask a harness to create items.</p>`;
+  const units = tracker.items.filter((i) => v.isUnit(i) && i.level !== 'saga' && i.level !== 'epic');
+  const doing = units.filter((i) => i.status === 'in_progress');
+  const ready = units.filter((i) => v.isReady(i)).filter((i) => filter === 'all' || (v.estimateOf(i)?.[filter] ?? 0) > 0 || i.sessionType === filter);
+  return `${doing.length ? `<h2>Continue</h2>${groups(doing)}` : ''}
+    <div class="bar-top"><h2 style="margin:0">Ready</h2><span class="sp"></span><button class="pill" data-filter="all" aria-pressed="${filter === 'all'}">All</button>${tracker.sessionTypes.map((t) => `<button class="pill" data-filter="${esc(t.id)}" aria-pressed="${filter === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
+    ${ready.length ? groups(ready) : '<p class="sub">Nothing ready for this kind of session.</p>'}`;
+}
+
+/* ---------- board ---------- */
+function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } | null) {
+  const has = v.children(i.id).length > 0;
+  const p = i.parentId ? v.get(i.parentId) : undefined;
+  const num = p && p.childOrder === 'ordered' && i.level !== 'subtask' ? v.work(p.id).indexOf(i) + 1 : null;
+  const nd = i.dependsOn.length, nn = v.dependents(i.id).length;
+  const openD = i.dependsOn.some((x) => v.get(x) && v.get(x)!.status !== 'done');
+  const cls = ['tr', i.level, i.status === 'done' ? 'done' : '', rel?.dep.has(i.id) ? 'isdep' : '', rel?.need.has(i.id) ? 'isneed' : '', focusId === i.id ? 'focus' : ''].join(' ');
+  const nx = NEXT_LEVEL[i.level], ex = open.has(i.id);
+  return `<div class="${cls}" style="--d:${d};--c:${colorOf(i)}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
+    <button class="chev${has ? '' : ' none'}" data-fold="${esc(i.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(i.title)}"${has ? '' : ' tabindex="-1"'}>${IC.chev}</button>
+    ${stIcon(i)}${i.level === 'epic' ? '<span class="edot"></span>' : ''}${num ? `<span class="num">${num}</span>` : ''}
+    <button class="tn" data-open="${esc(i.id)}">${esc(i.title)}</button>
+    <span class="tm">${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
+      ${nd || nn ? `<button class="dep${openD ? ' open' : ''}" data-focus="${esc(i.id)}" aria-label="Dependencies of ${esc(i.title)}">${nd ? IC.in + nd : ''}${nn ? IC.out + nn : ''}</button>` : ''}</span>
+    <button class="add${nx ? '' : ' none'}" ${nx ? `data-add="${esc(i.id)}" aria-label="Add ${nx}" title="Add ${nx}"` : 'tabindex="-1" aria-hidden="true"'}>${IC.plus}</button></div>`;
+}
+function treeRows(pid: string | null, d: number, out: string[], rel: { dep: Set<string>; need: Set<string> } | null) {
+  for (const c of v.children(pid)) {
+    if (hideDone && c.status === 'done') continue;
+    out.push(trow(c, d, rel));
+    if (open.has(c.id)) treeRows(c.id, d + 1, out, rel);
+  }
+}
+function vBoard() {
+  let rel: { dep: Set<string>; need: Set<string> } | null = null;
+  const f = focusId ? v.get(focusId) : undefined;
+  if (f) {
+    rel = { dep: new Set(f.dependsOn.filter((x) => v.get(x))), need: new Set(v.dependents(f.id).map((x) => x.id)) };
+    for (const id of [f.id, ...rel.dep, ...rel.need]) for (const a of v.ancestors(v.get(id)!)) open.add(a.id);
+  }
+  const rows: string[] = [];
+  treeRows(null, 0, rows, rel);
+  return `<div class="bar-top"><button class="pill" data-addroot>${IC.plus}Epic</button><span class="sp"></span>
+      <button class="pill" data-hidedone aria-pressed="${hideDone}">Hide done</button><button class="pill" data-expand="all">Expand</button><button class="pill" data-expand="none">Collapse</button></div>
+    ${f ? `<div class="focusbar"><b>${esc(f.title)}</b><span><i class="sw d"></i>waits on<i class="sw n"></i>needed by</span><span class="sp"></span><button class="btn" data-unfocus>Clear</button></div>` : ''}
+    <div class="tree" role="tree">${rows.join('') || '<p class="empty">No items yet. Add an epic to start.</p>'}</div>
+    <div class="legend">${(['done', 'doing', 'ready', 'wait'] as Kind[]).map((k) => `<span><span class="st ${k}">${IC[k]}</span>${KIND[k]}</span>`).join('')}<span>${IC.in}waits on</span><span>${IC.out}needed by</span><span>${IC.ordered}ordered</span></div>`;
+}
+
+/* ---------- timeline ---------- */
+function settingsPanel() {
+  const rows: string[] = [];
+  for (let w = 0; w < 12; w++) {
+    const k = v.capacity(w), ws = v.weekStart(w), o = tracker.weeks.find((x) => x.week === ws);
+    rows.push(`<tr><td>${esc(fmt(ws, false))}</td>${tracker.sessionTypes.map((t) => `<td class="n"><input class="num-in" type="number" min="0" inputmode="numeric" value="${k.avail[t.id] ?? 0}" data-cap="${esc(ws)}" data-type="${esc(t.id)}" aria-label="${esc(t.name)} sessions, week of ${esc(fmt(ws, false))}"><span class="used${(k.used[t.id] ?? 0) >= (k.avail[t.id] ?? 0) && k.avail[t.id] ? ' full' : ''}">${k.used[t.id] ?? 0} used</span></td>`).join('')}<td><input class="txt-in" value="${esc(o?.note ?? '')}" data-note="${esc(ws)}" aria-label="Note" placeholder="Note"></td></tr>`);
+  }
+  return `<div class="settings">
+    <h3>Session types</h3>
+    <div class="scroll"><table><thead><tr><th>Name</th><th>Minutes</th><th>Per week</th><th>Style</th></tr></thead><tbody>
+    ${tracker.sessionTypes.map((t, n) => `<tr><td><span class="est" style="color:var(--ink)">${typeIcon(t.id)}<input class="txt-in" value="${esc(t.name)}" data-tname="${n}" aria-label="Session type name"></span></td><td><input class="num-in" type="number" min="5" step="5" value="${t.minutes}" data-tmin="${n}" aria-label="Minutes"></td><td><input class="num-in" type="number" min="0" value="${tracker.defaultCapacity[t.id] ?? 0}" data-tdef="${esc(t.id)}" aria-label="Default per week"></td><td><input class="txt-in" value="${esc(t.style)}" data-tstyle="${n}" aria-label="How to work in this session type"></td></tr>`).join('')}
+    </tbody></table></div><p><button class="pill" data-addtype>${IC.plus}Session type</button></p>
+    <h3>Next 12 weeks</h3>
+    <div class="scroll"><table><thead><tr><th>Week</th>${tracker.sessionTypes.map((t) => `<th><span class="est">${typeIcon(t.id)}${esc(t.name)}</span></th>`).join('')}<th>Note</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div>`;
+}
+function vTimeline() {
+  return `<div class="bar-top">${([['epics', 'Epics'], ['detail', 'Detail']] as const).map(([k, t]) => `<button class="pill" data-tl="${k}" aria-pressed="${tlMode === k}">${t}</button>`).join('')}<span class="sp"></span>
+    <button class="pill" data-settings aria-pressed="${showSettings}">${IC.gear}Forecast</button></div>
+    ${showSettings ? settingsPanel() : ''}<div class="tl" id="tl"></div>
+    <div class="legend lg"><span><i style="background:#14a08b;opacity:.6"></i>Done</span><span><i style="box-shadow:inset 0 0 0 1.5px #14a08b"></i>Forecast</span><span><i style="outline:1.5px dashed #14a08b;outline-offset:-1.5px"></i>Waiting</span></div>`;
+}
+function drawTimeline() {
+  const el = document.getElementById('tl');
+  if (!el) return;
+  const epics = v.work(null).filter((e) => e.level === 'epic' || e.level === 'saga');
+  const ppd = tlMode === 'detail' ? 4 : 1.25;
+  let s0 = '9999', e0 = '0000';
+  for (const e of epics) { const r = span(e); if (r) { s0 = minDate(s0, r.s); e0 = maxDate(e0, r.e); } }
+  if (s0 === '9999') { el.innerHTML = '<p class="empty" style="padding:20px">Nothing to show yet.</p>'; return; }
+  s0 = minDate(s0, today()); e0 = maxDate(e0, today());
+  const T0 = s0.slice(0, 8) + '01', T1 = addDays(e0, 40);
+  const X = (s: string) => Math.round((toDate(s).getTime() - toDate(T0).getTime()) / 864e5 * ppd);
+  const W = X(T1), out: string[] = [];
+  let y = 36, focusY: number | null = null;
+  const put = (i: Item, b: Bar, yy: number, h: number, label: boolean) => {
+    const x = X(b.s), w = Math.max(X(b.e) - x, 6), t = esc(i.title);
+    const pc = Math.max(0, Math.min(100, Math.round((X(today()) - x) / w * 100)));
+    out.push(`<button class="bar ${b.k}${i.status === 'todo' && !v.isReady(i) ? ' waits' : ''}" style="left:${x}px;top:${yy}px;width:${w}px;height:${h}px;--p:${pc}%;--c:${colorOf(i)}" data-open="${esc(i.id)}" title="${t}" aria-label="${t}"></button>`);
+    if (label) { const inside = w > i.title.length * 7 + 16; out.push(`<span class="blab" style="left:${inside ? x + 6 : x + w + 6}px;top:${yy}px;height:${h}px;${inside ? 'font-weight:600' : ''}">${t}</span>`); }
+  };
+  for (const ep of epics) {
+    const sp = span(ep);
+    if (!sp) continue;
+    if (tlMode === 'epics') { put(ep, { ...sp, k: (bar(ep) ?? sp).k }, y, 20, true); y += 30; continue; }
+    const top = y; y += 28;
+    if (focusY === null && sp.e >= today()) focusY = top;
+    for (const c of v.work(ep.id)) {
+      const cb = bar(c);
+      if (cb) { put(c, cb, y, 10, true); y += 18; }
+      const rows: number[] = [];
+      const ts = v.work(c.id).map((t) => ({ t, b: bar(t) })).filter((o): o is { t: Item; b: Bar } => !!o.b).sort((a, b) => a.b.s.localeCompare(b.b.s));
+      for (const o of ts) {
+        const x = X(o.b.s), w = Math.max(X(o.b.e) - x, 6);
+        let r = rows.findIndex((end) => end + 3 <= x);
+        if (r < 0) { r = rows.length; rows.push(0); }
+        rows[r] = x + w;
+        put(o.t, o.b, y + r * 9, 6, false);
+      }
+      if (rows.length) y += rows.length * 9 + 6;
+    }
+    const ob = own(ep) ?? sp, bx = X(ob.s), bw = Math.max(X(ob.e) - bx, 40);
+    out.unshift(`<div class="ebox" style="left:${bx - 6}px;top:${top}px;width:${bw + 12}px;height:${y - top + 4}px;--c:${colorOf(ep)}"></div>`);
+    out.push(`<button class="elab" style="left:${bx}px;top:${top + 6}px;--c:${colorOf(ep)}" data-open="${esc(ep.id)}"><span class="edot"></span>${esc(ep.title)}${v.runsPastPlannedEnd(ep) ? '<span class="w" title="Runs past planned end"></span>' : ''}</button>`);
+    y += 14;
+  }
+  const H = y + 10, months: string[] = [];
+  for (let m = T0; m < T1; m = addDays(m, 32).slice(0, 8) + '01') {
+    const d = toDate(m), mo = d.getUTCMonth();
+    if (tlMode === 'detail' || mo % 3 === 0) months.push(`<div class="mon" style="left:${X(m)}px"><span>${d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })}${mo === 0 ? ' ' + d.getUTCFullYear() : ''}</span></div>`);
+  }
+  el.innerHTML = `<div class="canvas" style="width:${W}px;height:${H}px">${months.join('')}<div class="today" style="left:${X(today())}px;height:${H}px"></div>${out.join('')}</div>`;
+  el.scrollLeft = Math.max(0, X(today()) - el.clientWidth * (tlMode === 'detail' ? 0.4 : 0.7));
+  el.scrollTop = focusY ? focusY - 30 : 0;
+}
+
+/* ---------- access + model ---------- */
+function vAccess() {
+  return `<div class="bar-top"><h2 style="margin:0">Harness keys</h2><span class="sp"></span><button class="pill" data-addharness>${IC.plus}Harness</button></div>
+    <div class="scroll"><table><thead><tr><th>Harness</th><th>Key</th><th>Start opens</th><th>Last seen</th><th></th></tr></thead><tbody>
+    ${tracker.harnesses.map((h) => `<tr class="${h.revokedAt ? 'revoked' : ''}"><td>${esc(h.name)}</td><td class="key">trk_••••${esc(h.keyHint)}</td><td class="sub">${h.launch.kind === 'url' ? 'Link' : 'Command'}</td><td class="sub">${h.lastSeen ? esc(fmt(h.lastSeen.slice(0, 10), false)) : 'never'}</td>
+      <td style="white-space:nowrap">${h.revokedAt ? `<button class="btn" data-rotate="${esc(h.id)}">New key</button>` : `<button class="btn" data-rotate="${esc(h.id)}">Rotate</button> <button class="btn" data-revoke="${esc(h.id)}">Revoke</button>`}</td></tr>`).join('')}
+    </tbody></table></div>
+    <h2 style="margin-top:24px">This tracker</h2><table><tbody><tr><td>Owner</td><td class="sub">${esc(tracker.owner)} (single user)</td></tr><tr><td>MCP endpoint</td><td class="key">${esc(location.origin)}/mcp</td></tr></tbody></table>`;
+}
+function vModel() {
+  return `<div class="two"><div><div class="bar-top"><h2 style="margin:0">TypeScript</h2><span class="sp"></span><button class="btn" data-copy="model-src">Copy</button></div><pre id="model-src"><code>${esc(modelSource)}</code></pre></div>
+    <div><h2>Guides</h2><ul class="list">${guides.map((g) => `<li><span><b>${esc(g.name)}</b> <span class="sub">${esc(g.id)}</span><br><span class="sub">${esc(g.description)}</span></span></li>`).join('')}</ul></div></div>`;
+}
+
+/* ---------- item detail ---------- */
+function drawer(id: string) {
+  const i = v.get(id);
+  if (!i) return;
+  drawerId = id;
+  queueMicrotask(() => (document.querySelector('#editform input[name=title]') as HTMLInputElement | null)?.select());
+  const b = v.blockers(i), anc = v.ancestors(i).reverse(), h = v.harnessOf(i), fr = v.forecast(i), ce = v.childEstimate(i);
+  const need = v.dependents(id), st = v.subtasks(id), inh = anc.filter((a) => a.context);
+  const k = stKind(i);
+  const dr = (r: { start?: string; end?: string }) => esc(fmt(r.start, false)) + (r.end && r.end !== r.start ? '–' + esc(fmt(r.end, false)) : '');
+  const date = i.status === 'done' && i.actual.start ? dr(i.actual) : fr ? `${esc(fmt(fr.start, false))}–${esc(fmt(fr.end, false))} (forecast)` : i.planned.start ? dr(i.planned) : '';
+  const li = (x: Item, rm?: string) => `<li>${stIcon(x)}<button class="lb" data-open="${esc(x.id)}">${esc(x.title)}</button><span class="sub">${esc(v.root(x).title)}</span>${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
+  const canStart = v.isUnit(i) && i.level !== 'subtask' && i.status !== 'done';
+  const body = editing ? editForm(i) : `
+    <div class="facts"><span class="ink">${stIcon(i)}${KIND[k]}</span>${v.estimateOf(i) ? `<span class="est">${estMini(v.estimateOf(i))}</span>` : ''}${h ? `<span>${esc(hName(h.id))}</span>` : ''}${date ? `<span>${date}</span>` : ''}${i.labels.length ? `<span>${esc(i.labels.join(', '))}</span>` : ''}</div>
+    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}</div>
+    ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
+    ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
+    <p style="white-space:pre-line">${esc(i.description) || '<span class="sub">No description yet.</span>'}</p>
+    ${i.outcome ? `<div class="sec"><h3>Outcome</h3><p style="margin:0;white-space:pre-line">${esc(i.outcome)}</p></div>` : ''}
+    <div class="sec"><h3>Waits on</h3><ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>
+      <div class="acts2" style="margin-top:6px"><input class="txt-in" list="all-items" id="depin" placeholder="Add a dependency…" style="flex:1"><button class="btn" data-adddep>Add</button></div>
+      <datalist id="all-items">${tracker.items.filter((x) => x.id !== i.id && x.level !== 'subtask').map((x) => `<option value="${esc(x.title)} (${esc(x.id)})"></option>`).join('')}</datalist></div>
+    ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
+    ${st.length ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}</ul></div>` : ''}
+    ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
+    ${i.sessions.length ? `<div class="sec"><h3>Sessions</h3><ul class="list">${i.sessions.map((s) => `<li><span class="est">${typeIcon(s.type)}</span>${esc(hName(s.harness))} · ${esc(fmt(s.startedAt.slice(0, 10), false))}${s.endedAt ? '' : ' · open'}</li>`).join('')}</ul></div>` : ''}
+    <div class="sec"><h3>Comments</h3>${i.comments.map((c) => `<p class="ctx"><b>${esc(c.author === tracker.owner ? cap(c.author) : hName(c.author))}</b> ${esc(c.body)}</p>`).join('')}
+      <div class="acts2"><input class="txt-in" id="commentin" placeholder="Add a comment…" style="flex:1"><button class="btn" data-comment>Add</button></div></div>
+    ${i.context ? `<details><summary>Context for everything below</summary><p class="ctx" style="white-space:pre-line">${esc(i.context)}</p></details>` : ''}
+    ${inh.length ? `<details><summary>Inherited context</summary>${inh.map((a) => `<p class="ctx"><b>${esc(a.title)}</b> ${esc(a.context)}</p>`).join('')}</details>` : ''}
+    <details><summary>Session brief</summary><p><button class="btn" data-copy="brief-text">Copy</button></p><pre class="brief" id="brief-text">${esc(buildBrief(v, i))}</pre></details>
+    <p class="sub" style="margin-top:16px;font-size:13px">${esc(i.id)} · version ${i.version} · changed ${esc(fmt(i.updatedAt.slice(0, 10), false))} by ${esc(i.updatedBy === tracker.owner ? cap(i.updatedBy) : hName(i.updatedBy))}</p>`;
+  $('drawer').innerHTML = `
+    <div class="dh"><div style="flex:1"><div class="crumbs">${anc.map((a) => `<button data-open="${esc(a.id)}">${esc(a.title)}</button><span>/</span>`).join('')}<span>${esc(i.level)}</span></div><h2>${esc(i.title)}</h2></div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
+    <div class="db">${body}</div>`;
+  document.body.classList.add('open');
+}
+function editForm(i: Item) {
+  const opt = (val: string, label: string, cur?: string) => `<option value="${esc(val)}"${cur === val ? ' selected' : ''}>${esc(label)}</option>`;
+  const hasKids = v.children(i.id).length > 0 || i.level === 'feature' || i.level === 'epic';
+  return `<form class="form" id="editform">
+    <label>Title<input name="title" value="${esc(i.title)}" required maxlength="80"></label>
+    <div class="row2">
+      <label>Status<select name="status">${opt('todo', 'To do', i.status)}${opt('in_progress', 'In progress', i.status)}${opt('done', 'Done', i.status)}</select></label>
+      ${i.level === 'task' ? `<label>Session type<select name="sessionType">${opt('', '—', i.sessionType ?? '')}${tracker.sessionTypes.map((t) => opt(t.id, t.name, i.sessionType)).join('')}</select></label>` : ''}
+      ${hasKids ? `<label>Children<select name="childOrder">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select></label>` : ''}
+      ${i.level !== 'subtask' ? `<label>Harness<select name="harness">${opt('', 'Inherit', i.harness ?? '')}${tracker.harnesses.map((h: Harness) => opt(h.id, h.name, i.harness)).join('')}</select></label>` : ''}
+    </div>
+    ${i.level !== 'subtask' ? `<div class="row2">${tracker.sessionTypes.map((t) => `<label>Estimate: ${esc(t.name.toLowerCase())}<input name="est-${esc(t.id)}" type="number" min="0" value="${i.estimate?.[t.id] ?? ''}"></label>`).join('')}</div>
+    <div class="row2"><label>Planned start<input name="pstart" type="date" value="${esc(i.planned.start ?? '')}"${i.level === 'epic' ? ' required' : ''}></label><label>Planned end<input name="pend" type="date" value="${esc(i.planned.end ?? '')}"></label></div>
+    <div class="row2"><label>Actual start<input name="astart" type="date" value="${esc(i.actual.start ?? '')}"></label><label>Actual end<input name="aend" type="date" value="${esc(i.actual.end ?? '')}"></label></div>` : ''}
+    <label>Description (Make / Why / Where)<textarea name="description">${esc(i.description)}</textarea></label>
+    ${i.level !== 'subtask' ? `<label>Context for everything below<textarea name="context">${esc(i.context ?? '')}</textarea></label>` : ''}
+    <label>Outcome<textarea name="outcome">${esc(i.outcome ?? '')}</textarea></label>
+    <label>Labels (comma separated)<input name="labels" value="${esc(i.labels.join(', '))}"></label>
+    <div class="acts2"><button class="go primary" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div>
+  </form>`;
+}
+function readForm(i: Item): Partial<Item> {
+  const f = new FormData($('editform') as HTMLFormElement);
+  const s = (k: string) => (f.get(k) as string | null) ?? undefined;
+  const out: Partial<Item> = { title: s('title')!.trim(), status: s('status') as Item['status'], description: s('description') ?? '', outcome: s('outcome') || undefined,
+    labels: (s('labels') ?? '').split(',').map((x) => x.trim()).filter(Boolean) };
+  if (f.has('sessionType')) out.sessionType = s('sessionType') || undefined;
+  if (f.has('childOrder')) out.childOrder = s('childOrder') as Item['childOrder'];
+  if (f.has('harness')) out.harness = s('harness') || undefined;
+  if (f.has('context')) out.context = s('context') || undefined;
+  if (f.has('pstart')) {
+    out.planned = { start: s('pstart') || undefined, end: s('pend') || undefined };
+    out.actual = { start: s('astart') || undefined, end: s('aend') || undefined };
+    const est: Sessions = {};
+    for (const t of tracker.sessionTypes) { const n = Number(s(`est-${t.id}`)); if (n > 0) est[t.id] = n; }
+    out.estimate = Object.keys(est).length ? est : undefined;
+  }
+  void i;
+  return out;
+}
+
+/* ---------- start dialog ---------- */
+const startPrompt = (i: Item, type: string) => `Use the tracker MCP server: start_session("${i.id}", "${type}") for ${i.title}.`;
+function openStart(id: string, keep = false) {
+  const i = v.get(id)!;
+  if (!keep || !start) start = { id, type: i.sessionType ?? typeIds()[0] };
+  const hid = v.harnessOf(i)?.id ?? tracker.harnesses[0]?.id;
+  const h = tracker.harnesses.find((x) => x.id === hid);
+  const prompt = startPrompt(i, start.type);
+  const dest = hid ? v.destinationOf(i, hid) : undefined;
+  const isUrl = h?.launch.kind === 'url';
+  const value = h ? (isUrl ? h.launch.template.replace('{prompt}', encodeURIComponent(prompt)) : h.launch.template.replace('{prompt}', prompt.replace(/"/g, '\\"'))) : prompt;
+  $('dlg').innerHTML = `
+    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${esc(v.ancestors(i).reverse().map((a) => a.title).join(' / '))}</div><h2>${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <div class="facts"><span class="ink">${esc(h?.name ?? 'No harness')}</span>${dest ? `<span>${esc(dest)}</span>` : ''}<span class="est">${estMini(v.estimateOf(i))}</span></div>
+    <div class="pills" style="margin:12px 0 0">${tracker.sessionTypes.map((t) => `<button class="pill" data-stype="${esc(t.id)}" aria-pressed="${start!.type === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
+    <div class="prompt" id="launch-text">${esc(isUrl ? prompt : value)}</div>
+    <div class="acts">${isUrl ? `<a class="go primary" href="${esc(value)}" target="_blank" rel="noopener">${IC.play}Open ${esc(h!.name)}</a><button class="btn" data-copy="launch-text">Copy prompt</button>` : `<button class="go primary" data-copy="launch-text">${IC.play}Copy command</button>`}</div>
+    <p class="sub" style="font-size:13px;margin:10px 0 0">The task is marked in progress when the agent calls start_session.</p>
+    <details${briefOpen ? ' open' : ''} id="briefdet"><summary>What the agent gets</summary><pre class="brief">${esc(buildBrief(v, i, { sessionType: start.type }))}</pre></details>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+}
+function closeDialog() { $('dlg').classList.remove('on'); $('dlgscrim').classList.remove('on'); start = null; }
+function showKey(title: string, key: string) {
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p>Copy this key now. It is shown only once.</p><div class="keybox" id="newkey">${esc(key)}</div>
+    <div class="acts"><button class="go primary" data-copy="newkey">Copy key</button></div>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+}
+function confirmDialog(title: string, text: string, action: string, onYes: () => void) {
+  $('dlg').innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button class="go primary" id="yes">${esc(action)}</button><button class="btn" data-closedlg>Cancel</button></div>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+  $('yes').onclick = () => { closeDialog(); onYes(); };
+}
+function harnessDialog() {
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">New harness</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <form class="form" id="harnessform">
+      <label>Id (kebab case)<input name="id" required pattern="[a-z0-9-]+" placeholder="cursor"></label>
+      <label>Name<input name="name" required placeholder="Cursor"></label>
+      <div class="row2"><label>Start opens<select name="kind"><option value="command">Command</option><option value="url">Link</option></select></label>
+      <label>Template<input name="template" required value="{prompt}"></label></div>
+      <label>Default context<textarea name="context"></textarea></label>
+      <div class="acts2"><button class="go primary" type="submit">Create and show key</button></div>
+    </form>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+}
+
+/* ---------- routing ---------- */
+function render() {
+  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, model: vModel };
+  $('main').innerHTML = fns[view]();
+  for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#menu button[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
+  if (view === 'timeline') drawTimeline();
+}
+function route() {
+  const h = location.hash.slice(1);
+  if (h.startsWith('item-') && v.get(h.slice(5))) {
+    if (!$('main').innerHTML) render();
+    editing = editNext === h.slice(5);
+    editNext = null;
+    drawer(h.slice(5));
+    return;
+  }
+  document.body.classList.remove('open');
+  drawerId = null;
+  editing = false;
+  if ((VIEWS as string[]).includes(h)) view = h as View;
+  render();
+}
+const closeDrawer = () => { location.hash = view; };
+
+async function addChild(pid: string | null) {
+  const p = pid ? v.get(pid) : undefined;
+  const level: Level = p ? NEXT_LEVEL[p.level]! : 'epic';
+  const fields: Partial<Item> & { title: string } = { title: `New ${level}` };
+  if (level === 'task') { fields.sessionType = typeIds()[0]; }
+  try {
+    const item = await api.call<Item>('POST', '/items', { parentId: pid, level, fields });
+    if (pid) open.add(pid);
+    await reload();
+    render();
+    editNext = item.id;
+    location.hash = `item-${item.id}`;
+  } catch (e) { toast(e instanceof Error ? e.message : 'Could not add.'); }
+}
+
+async function copyFrom(btn: HTMLElement, srcId: string) {
+  const txt = $(srcId).textContent ?? '';
+  const old = btn.innerHTML;
+  try { await navigator.clipboard.writeText(txt); btn.textContent = 'Copied'; } catch { btn.textContent = 'Copy not allowed here'; }
+  setTimeout(() => { btn.innerHTML = old; }, 1500);
+}
+
+function bindEvents() {
+  const setMenu = (on: boolean) => { $('menu').classList.toggle('on', on); $('menubtn').setAttribute('aria-expanded', String(on)); };
+  document.addEventListener('click', async (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
+    setMenu(false);
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-logout],#scrim,#dlgscrim');
+    if (!t || !tracker) return;
+    const ds = t.dataset;
+    if (ds.copy) { await copyFrom(t, ds.copy); return; }
+    if (ds.start) { briefOpen = false; openStart(ds.start); return; }
+    if (ds.stype && start) { start.type = ds.stype; briefOpen = !!(document.getElementById('briefdet') as HTMLDetailsElement | null)?.open; openStart(start.id, true); return; }
+    if ('closedlg' in ds || t.id === 'dlgscrim') { closeDialog(); return; }
+    if ('logout' in ds) { logout(cfg); return; }
+    if (ds.open) { location.hash = `item-${ds.open}`; return; }
+    if (ds.view) { location.hash = ds.view; return; }
+    if (ds.filter) { filter = ds.filter; render(); return; }
+    if (ds.tl) { tlMode = ds.tl as typeof tlMode; render(); return; }
+    if (ds.fold) { if (open.has(ds.fold)) open.delete(ds.fold); else open.add(ds.fold); render(); return; }
+    if (ds.add) { await addChild(ds.add); return; }
+    if ('addroot' in ds) { await addChild(null); return; }
+    if (ds.focus) { focusId = focusId === ds.focus ? null : ds.focus; render(); return; }
+    if ('unfocus' in ds) { focusId = null; render(); return; }
+    if ('hidedone' in ds) { hideDone = !hideDone; render(); return; }
+    if (ds.expand) { open.clear(); if (ds.expand === 'all') for (const i of tracker.items) if (v.children(i.id).length) open.add(i.id); render(); return; }
+    if ('settings' in ds) { showSettings = !showSettings; render(); return; }
+    if ('edit' in ds && drawerId) { editing = true; drawer(drawerId); return; }
+    if ('cancel' in ds && drawerId) { editing = false; drawer(drawerId); return; }
+    if ('close' in ds || t.id === 'scrim') { closeDrawer(); return; }
+    if ('adddep' in ds && drawerId) {
+      const val = (document.getElementById('depin') as HTMLInputElement).value;
+      const m = /\(([^()]+)\)\s*$/.exec(val);
+      const depId = m?.[1] ?? tracker.items.find((x) => x.title === val.trim())?.id;
+      if (!depId) { toast('Pick an item from the list.'); return; }
+      const id = drawerId;
+      await write(() => api.call('POST', `/items/${encodeURIComponent(id)}/dependencies`, { dependsOnId: depId }), 'Dependency added.');
+      return;
+    }
+    if (ds.undep && drawerId) { const id = drawerId, dep = ds.undep; await write(() => api.call('DELETE', `/items/${encodeURIComponent(id)}/dependencies/${encodeURIComponent(dep)}`), 'Dependency removed.'); return; }
+    if ('comment' in ds && drawerId) {
+      const body = (document.getElementById('commentin') as HTMLInputElement).value.trim();
+      if (!body) return;
+      const id = drawerId;
+      await write(() => api.call('POST', `/items/${encodeURIComponent(id)}/comments`, { body }));
+      return;
+    }
+    if ('addtype' in ds) {
+      const n = tracker.sessionTypes.length + 1;
+      const types = [...tracker.sessionTypes, { id: `type-${n}`, name: 'New type', minutes: 60, icon: 'clock', style: '' }];
+      await write(() => api.call('PUT', '/settings', { sessionTypes: types, defaultCapacity: { ...tracker.defaultCapacity, [`type-${n}`]: 0 } }));
+      return;
+    }
+    if ('addharness' in ds) { harnessDialog(); return; }
+    if (ds.rotate) {
+      const id = ds.rotate;
+      confirmDialog(`New key for ${hName(id)}?`, 'The old key stops working straight away.', 'Make new key', async () => {
+        try { const r = await api.call<{ key: string }>('POST', `/harnesses/${encodeURIComponent(id)}/rotate`); await reload(); render(); showKey(`New key for ${hName(id)}`, r.key); }
+        catch (err) { toast(err instanceof Error ? err.message : 'Could not rotate.'); }
+      });
+      return;
+    }
+    if (ds.revoke) {
+      const id = ds.revoke;
+      confirmDialog(`Revoke ${hName(id)}'s key?`, 'Sessions using it stop working until you make a new key.', 'Revoke', () => void write(() => api.call('POST', `/harnesses/${encodeURIComponent(id)}/revoke`), 'Key revoked.'));
+      return;
+    }
+  });
+  document.addEventListener('submit', async (e) => {
+    const form = e.target as HTMLFormElement;
+    e.preventDefault();
+    if (form.id === 'editform' && drawerId) {
+      const i = v.get(drawerId)!;
+      const fields = readForm(i);
+      editing = false;
+      await write(() => api.call('PATCH', `/items/${encodeURIComponent(i.id)}`, { fields, expectedVersion: i.version }), 'Saved.');
+    }
+    if (form.id === 'harnessform') {
+      const f = new FormData(form);
+      const body = { id: f.get('id'), name: f.get('name'), launch: { kind: f.get('kind'), template: f.get('template') }, context: f.get('context') || undefined };
+      try { const r = await api.call<{ key: string }>('POST', '/harnesses', body); await reload(); render(); showKey(`Key for ${String(body.name)}`, r.key); }
+      catch (err) { toast(err instanceof Error ? err.message : 'Could not create.'); }
+    }
+  });
+  document.addEventListener('change', async (e) => {
+    const t = e.target as HTMLInputElement, ds = t.dataset;
+    if (ds.cap !== undefined || ds.note !== undefined) {
+      const week = ds.cap ?? ds.note!;
+      const cur = tracker.weeks.find((w) => w.week === week);
+      const sessions: Sessions = { ...(cur?.sessions ?? {}) };
+      let note = cur?.note;
+      if (ds.cap !== undefined) { const k = v.capacity(v.weekIndex(week)); for (const id of typeIds()) sessions[id] = sessions[id] ?? k.avail[id] ?? 0; sessions[ds.type!] = Math.max(0, Number(t.value) || 0); }
+      else note = t.value || undefined;
+      await write(() => api.call('PUT', `/weeks/${week}`, { sessions, note }));
+      return;
+    }
+    const types = tracker.sessionTypes.map((x) => ({ ...x }));
+    if (ds.tname !== undefined) types[Number(ds.tname)].name = t.value || 'Untitled';
+    else if (ds.tmin !== undefined) types[Number(ds.tmin)].minutes = Math.max(5, Number(t.value) || 5);
+    else if (ds.tstyle !== undefined) types[Number(ds.tstyle)].style = t.value;
+    else if (ds.tdef !== undefined) { const id = ds.tdef; await write(() => api.call('PUT', '/settings', { defaultCapacity: { ...tracker.defaultCapacity, [id]: Math.max(0, Number(t.value) || 0) } })); return; }
+    else return;
+    await write(() => api.call('PUT', '/settings', { sessionTypes: types }));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if ($('dlg').classList.contains('on')) { closeDialog(); return; }
+    if (document.body.classList.contains('open')) closeDrawer();
+  });
+  window.addEventListener('hashchange', () => { if (tracker) route(); });
+  let rz: number | undefined;
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = window.setTimeout(() => { if (view === 'timeline') drawTimeline(); }, 150); });
+}

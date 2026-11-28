@@ -85,6 +85,10 @@ test('a full session through the tools', async () => {
   assert.ok(after.some((r: { id: string }) => r.id === t2.created));
   const loop = await call(h, 'add_dependency', { itemId: epic.created, dependsOnId: t2.created });
   assert.equal(loop.isError, true);
+  const past = JSON.parse((await call(h, 'create_item', { parentId: epic.created, level: 'feature', fields: { title: 'Old work', status: 'done', actual: { start: '2025-01-06', end: '2025-03-28' } } })).text);
+  assert.deepEqual(past.item.actual, { start: '2025-01-06', end: '2025-03-28' });
+  const otherBrief = (await call(h, 'get_brief', { itemId: t2.created })).text;
+  assert.match(otherBrief, /## Harness: Claude/);
   const guide = await call(h, 'read_guide', { id: 'finish-session' });
   assert.match(guide.text, /# Finish a session/);
 });
