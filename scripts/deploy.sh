@@ -12,6 +12,8 @@ if [[ "$caller" != "$ACCOUNT" ]]; then
   exit 1
 fi
 
+# Install exactly what package-lock.json says, so new dependencies never break a deploy.
+npm ci --no-audit --no-fund
 npm test
 npm run typecheck
 
