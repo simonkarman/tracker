@@ -55,6 +55,9 @@ every night 02:00 UTC: rule tracker-nightly-backup -> Lambda tracker-backup
    AWS_REGION=eu-west-1 npm run seed
    ```
 
+After that, add other people from **Access > People** in the web app. Everyone in the user pool can sign in
+and works in the same tracker. Cognito sends the invite with its default sender, which allows 50 emails a day.
+
 ## Deploy from GitHub Actions
 
 Every push to `main` runs `.github/workflows/deploy.yml`, which assumes the role `tracker-github-deploy`

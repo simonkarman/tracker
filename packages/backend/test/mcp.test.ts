@@ -175,3 +175,21 @@ test('a deletion can be restored as a whole within 48 hours', async () => {
   store.deleted.get(`kmr/${again.deletionId}`)!.entry.expiresAt = '2000-01-01T00:00:00.000Z';
   assert.equal((await call(h, 'restore_deleted', { deletionId: again.deletionId })).isError, true);
 });
+
+test('web api: invites people by email', async () => {
+  const { MemoryPeople } = await import('../src/api/users.ts');
+  const people = new MemoryPeople();
+  const store = await setup();
+  const api = apiHandler(() => store, 'kmr', () => people);
+  const bad = await api(event('POST', '/api/users', { email: 'nope' }, undefined));
+  assert.equal(bad.statusCode, 400);
+  const ok = await api(event('POST', '/api/users', { email: ' Lisa@Example.com ' }, undefined));
+  assert.equal(ok.statusCode, 201);
+  assert.equal(JSON.parse(ok.body!).email, 'lisa@example.com');
+  const again = await api(event('POST', '/api/users', { email: 'lisa@example.com' }, undefined));
+  assert.equal(again.statusCode, 400);
+  const list = JSON.parse((await api(event('GET', '/api/users', undefined, undefined))).body!);
+  assert.deepEqual(list.map((p: { email: string; status: string }) => `${p.email} ${p.status}`), ['simon@example.com active', 'lisa@example.com invited']);
+  assert.equal((await api(event('POST', `/api/users/${encodeURIComponent('lisa@example.com')}/resend`, undefined, undefined))).statusCode, 200);
+  assert.equal((await api(event('POST', `/api/users/${encodeURIComponent('simon@example.com')}/resend`, undefined, undefined))).statusCode, 400);
+});

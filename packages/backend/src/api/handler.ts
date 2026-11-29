@@ -4,6 +4,7 @@ import { newKey } from '../keys.ts';
 import { DynamoStore } from '../store/dynamo.ts';
 import { NotFound, VersionConflict, publicHarness, type Store } from '../store/store.ts';
 import { TrackerService, UserError, type ItemPatch } from '../service.ts';
+import { CognitoPeople, checkEmail, type People } from './users.ts';
 
 /**
  * The web app's API. API Gateway has already checked the owner's Cognito token before this runs,
@@ -24,13 +25,17 @@ import { TrackerService, UserError, type ItemPatch } from '../service.ts';
  *   POST   /api/harnesses                        { id, name, launch, context?, destination? } -> key, shown once
  *   POST   /api/harnesses/{id}/rotate            -> new key, shown once
  *   POST   /api/harnesses/{id}/revoke
+ *   GET    /api/users                            everyone who can sign in
+ *   POST   /api/users                            { email } -> invites them; Cognito emails a temporary password
+ *   POST   /api/users/{email}/resend             sends the invite again
  */
 type Res = APIGatewayProxyStructuredResultV2;
 const json = (statusCode: number, body: unknown): Res => ({ statusCode, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
 let defaultStore: Store | undefined;
+let defaultPeople: People | undefined;
 
-export function createHandler(getStore: () => Store, trackerId = process.env.TRACKER_ID ?? 'kmr') {
+export function createHandler(getStore: () => Store, trackerId = process.env.TRACKER_ID ?? 'kmr', getPeople?: () => People) {
   return async (event: APIGatewayProxyEventV2): Promise<Res> => {
     const store = getStore();
     const method = event.requestContext.http.method;
@@ -41,7 +46,8 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
       catch { return json(400, { error: 'Body is not valid JSON.' }); }
     }
     const svc = new TrackerService(store, trackerId, 'simon');
-    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
+    const people = () => { if (!getPeople) throw new Error('No user pool configured'); return getPeople(); };
+    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted', 'users'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
 
     try {
       switch (route) {
@@ -101,6 +107,12 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           await store.putHarness({ ...cur, keyHash: k.keyHash, keyHint: k.keyHint, revokedAt: undefined });
           return json(200, { harness: cur.id, key: k.key });
         }
+        case 'GET /users':
+          return json(200, await people().list());
+        case 'POST /users':
+          return json(201, await people().invite(checkEmail(body.email)));
+        case 'POST /users/:id/resend':
+          return json(200, await people().resend(checkEmail(parts[1])));
         default:
           return json(404, { error: `No route ${method} ${event.rawPath}` });
       }
@@ -114,4 +126,4 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
   };
 }
 
-export const handler = createHandler(() => (defaultStore ??= DynamoStore.fromEnv()));
+export const handler = createHandler(() => (defaultStore ??= DynamoStore.fromEnv()), undefined, () => (defaultPeople ??= CognitoPeople.fromEnv()));

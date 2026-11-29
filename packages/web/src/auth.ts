@@ -55,13 +55,23 @@ export async function getToken(cfg: WebConfig): Promise<string | undefined> {
   return refresh ? token(cfg, { grant_type: 'refresh_token', refresh_token: refresh }) : undefined;
 }
 
-/** Name of the signed-in user, from the id token: name, else given name, else email. */
-export function currentUser(): string | undefined {
+type Claims = { name?: string; given_name?: string; email?: string };
+function claims(): Claims | undefined {
   const t = store.get('idtoken');
   if (!t) return undefined;
   try {
     const b = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const claims = JSON.parse(decodeURIComponent(escape(atob(b)))) as { name?: string; given_name?: string; email?: string };
-    return claims.name ?? claims.given_name ?? claims.email;
+    return JSON.parse(decodeURIComponent(escape(atob(b)))) as Claims;
   } catch { return undefined; }
+}
+
+/** Name of the signed-in user, from the id token: name, else given name, else email. */
+export function currentUser(): string | undefined {
+  const c = claims();
+  return c?.name ?? c?.given_name ?? c?.email;
+}
+
+/** Email of the signed-in user, from the id token. */
+export function currentEmail(): string | undefined {
+  return claims()?.email?.toLowerCase();
 }

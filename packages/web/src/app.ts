@@ -1,16 +1,16 @@
 import {
-  NEXT_LEVEL, TrackerView, addDays, buildBrief, maxDate, minDate, todayIso, toDate,
+  FRAMEWORK, NEXT_LEVEL, TrackerView, addDays, buildBrief, maxDate, minDate, todayIso, toDate,
   type DeletedEntry, type Harness, type Item, type Level, type Sessions, type Tracker,
 } from '@tracker/core';
-import modelSource from '@tracker/core/src/model.ts?raw';
+import { marked } from 'marked';
 import { Api, ApiError } from './api.ts';
-import { logout, type WebConfig } from './auth.ts';
+import { currentEmail, logout, type WebConfig } from './auth.ts';
 import { IC } from './icons.ts';
 
 /* ---------- state ---------- */
-type View = 'ready' | 'board' | 'timeline' | 'access' | 'model' | 'deleted';
-type Guide = { id: string; name: string; description: string };
-const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'model', 'deleted'];
+type View = 'ready' | 'board' | 'timeline' | 'access' | 'guides' | 'deleted';
+type Person = { email: string; status: 'invited' | 'active' | 'other'; createdAt?: string };
+const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'guides', 'deleted'];
 const PALETTE = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
 const KIND = { done: 'Done', doing: 'In progress', ready: 'Ready', wait: 'Waiting' } as const;
 type Kind = keyof typeof KIND;
@@ -18,7 +18,6 @@ type Kind = keyof typeof KIND;
 let api: Api;
 let cfg: WebConfig;
 let tracker: Tracker;
-let guides: Guide[] = [];
 let v: TrackerView;
 let view: View = 'ready';
 let filter = 'all';
@@ -54,7 +53,6 @@ export async function startApp(config: WebConfig) {
 async function reload() {
   const r = await api.tracker();
   tracker = r.tracker;
-  guides = r.framework.guides;
   v = new TrackerView(tracker, today());
   $('title').textContent = tracker.name;
   document.title = tracker.name;
@@ -265,18 +263,63 @@ function drawTimeline() {
   el.scrollTop = focusY ? focusY - 30 : 0;
 }
 
-/* ---------- access + model ---------- */
-function vAccess() {
-  return `<div class="bar-top"><h2 style="margin:0">Harness keys</h2><span class="sp"></span><button class="pill" data-addharness>${IC.plus}Harness</button></div>
-    <div class="scroll"><table><thead><tr><th>Harness</th><th>Key</th><th>Start opens</th><th>Last seen</th><th></th></tr></thead><tbody>
-    ${tracker.harnesses.map((h) => `<tr class="${h.revokedAt ? 'revoked' : ''}"><td>${esc(h.name)}</td><td class="key">trk_••••${esc(h.keyHint)}</td><td class="sub">${h.launch.kind === 'url' ? 'Link' : 'Command'}</td><td class="sub">${h.lastSeen ? esc(fmt(h.lastSeen.slice(0, 10), false)) : 'never'}</td>
-      <td style="white-space:nowrap">${h.revokedAt ? `<button class="btn" data-rotate="${esc(h.id)}">New key</button>` : `<button class="btn" data-rotate="${esc(h.id)}">Rotate</button> <button class="btn" data-revoke="${esc(h.id)}">Revoke</button>`}</td></tr>`).join('')}
-    </tbody></table></div>
-    <h2 style="margin-top:24px">This tracker</h2><table><tbody><tr><td>Owner</td><td class="sub">${esc(tracker.owner)} (single user)</td></tr><tr><td>MCP endpoint</td><td class="key">${esc(location.origin)}/mcp</td></tr></tbody></table>`;
+/* ---------- access ---------- */
+let people: Person[] | null = null;
+async function loadPeople() {
+  try { people = await api.call<Person[]>('GET', '/users'); } catch (e) { people = []; toast(e instanceof Error ? e.message : 'Could not load people.'); }
+  if (view === 'access') render();
 }
-function vModel() {
-  return `<div class="two"><div><div class="bar-top"><h2 style="margin:0">TypeScript</h2><span class="sp"></span><button class="btn" data-copy="model-src">Copy</button></div><pre id="model-src"><code>${esc(modelSource)}</code></pre></div>
-    <div><h2>Guides</h2><ul class="list">${guides.map((g) => `<li><span><b>${esc(g.name)}</b> <span class="sub">${esc(g.id)}</span><br><span class="sub">${esc(g.description)}</span></span></li>`).join('')}</ul></div></div>`;
+const seen = (iso?: string) => iso ? fmt(iso.slice(0, 10), iso.slice(0, 4) !== today().slice(0, 4)) : 'Never used';
+function vAccess() {
+  if (!people) void loadPeople();
+  const me = currentEmail();
+  const harness = (h: Harness) => `<li class="hcard${h.revokedAt ? ' revoked' : ''}">
+      <div class="hc-top"><b>${esc(h.name)}</b><span class="chip ${h.revokedAt ? 'off' : 'on'}">${h.revokedAt ? 'Revoked' : 'Active'}</span></div>
+      <div class="key">trk_••••${esc(h.keyHint)}</div>
+      <div class="hc-meta"><span>${IC[h.launch.kind === 'url' ? 'ext' : 'code']}${h.launch.kind === 'url' ? 'Opens a link' : 'Copies a command'}</span><span>${IC.clock}${esc(seen(h.lastSeen))}</span></div>
+      <div class="hc-acts"><button class="btn" data-rotate="${esc(h.id)}">${h.revokedAt ? 'New key' : 'Rotate'}</button>${h.revokedAt ? '' : `<button class="btn" data-revoke="${esc(h.id)}">Revoke</button>`}</div>
+    </li>`;
+  const person = (p: Person) => `<li class="prow"><span class="avatar" aria-hidden="true">${esc(p.email[0]?.toUpperCase() ?? '?')}</span>
+      <span class="pmain"><span class="pmail">${esc(p.email)}${p.email === me ? ' <span class="sub">(you)</span>' : ''}</span>
+      <span class="sub">${p.status === 'invited' ? 'Invited, has not signed in yet' : p.status === 'active' ? `Can sign in${p.createdAt ? ` · since ${esc(fmt(p.createdAt.slice(0, 10)))}` : ''}` : 'Needs attention in Cognito'}</span></span>
+      ${p.status === 'invited' ? `<button class="btn" data-resend="${esc(p.email)}">Resend</button>` : ''}</li>`;
+  return `<div class="access">
+    <section>
+      <h2>Connect</h2>
+      <p class="sub lead">Add this MCP server to a harness. Each harness signs in with its own key, sent as <code>Authorization: Bearer trk_…</code>.</p>
+      <div class="endpoint"><span class="key" id="mcp-url">${esc(location.origin)}/mcp</span><button class="btn" data-copy="mcp-url">${IC.copy}Copy</button></div>
+    </section>
+    <section>
+      <div class="bar-top"><h2 style="margin:0">Harness keys</h2><span class="sp"></span><button class="pill" data-addharness>${IC.plus}Harness</button></div>
+      ${tracker.harnesses.length ? `<ul class="hcards">${tracker.harnesses.map(harness).join('')}</ul>` : '<p class="empty">No harness yet. Add one to get a key.</p>'}
+    </section>
+    <section>
+      <div class="bar-top"><h2 style="margin:0">People</h2><span class="sp"></span><button class="pill" data-invite>${IC.plus}Person</button></div>
+      <p class="sub lead">Everyone here can sign in and works in this same tracker.</p>
+      ${people ? `<ul class="people">${people.map(person).join('')}</ul>` : '<p class="empty">Loading…</p>'}
+    </section></div>`;
+}
+function inviteDialog() {
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Add a person</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p class="sub" style="margin:0 0 12px">They get an email with a link and a temporary password. On their first sign-in they choose their own.</p>
+    <form class="form" id="inviteform">
+      <label>Email<input name="email" type="email" required autocomplete="off" placeholder="name@example.com"></label>
+      <div class="acts2"><button class="go primary" type="submit">Send invite</button></div>
+    </form>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+  (document.querySelector('#inviteform input') as HTMLInputElement).focus();
+}
+
+/* ---------- guides ---------- */
+let guideId: string | null = null;
+function vGuides() {
+  const gs = FRAMEWORK.guides;
+  const g = gs.find((x) => x.id === guideId);
+  const list = `<ul class="glist">${gs.map((x) => `<li><a href="#guides/${esc(x.id)}"${x.id === guideId ? ' aria-current="page"' : ''}><b>${esc(x.name)}</b><span class="sub">${esc(x.description)}</span></a></li>`).join('')}</ul>`;
+  if (!g) return `<div class="guides-home"><h2>Guides</h2><p class="sub lead">What every harness reads to work with the tracker. They ship with the tracker, version ${esc(FRAMEWORK.version)}.</p>${list}</div>`;
+  return `<div class="guides has-guide"><nav class="gside" aria-label="Guides">${list}</nav>
+    <article class="gread"><a class="back" href="#guides">${IC.in}All guides</a><p class="gid">${esc(g.id)}</p><div class="md">${marked.parse(g.body, { async: false, gfm: true })}</div></article></div>`;
 }
 
 /* ---------- recently deleted ---------- */
@@ -450,7 +493,7 @@ function harnessDialog() {
 
 /* ---------- routing ---------- */
 function render() {
-  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, model: vModel, deleted: vDeleted };
+  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, guides: vGuides, deleted: vDeleted };
   $('main').innerHTML = fns[view]();
   for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#menu button[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
   if (view === 'timeline') drawTimeline();
@@ -467,7 +510,10 @@ function route() {
   document.body.classList.remove('open');
   drawerId = null;
   editing = false;
-  if ((VIEWS as string[]).includes(h)) view = h as View;
+  if (h === 'model') { location.replace('#guides'); return; }
+  if (h.startsWith('guides/')) { view = 'guides'; guideId = h.slice(7); window.scrollTo(0, 0); }
+  else if ((VIEWS as string[]).includes(h)) { view = h as View; guideId = null; }
+  if (view === 'access') people = null;
   if (view === 'deleted') deletedList = null;
   render();
 }
@@ -501,7 +547,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-showdel],[data-restore],[data-logout],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -548,6 +594,13 @@ function bindEvents() {
       return;
     }
     if ('addharness' in ds) { harnessDialog(); return; }
+    if ('invite' in ds) { inviteDialog(); return; }
+    if (ds.resend) {
+      const email = ds.resend;
+      try { await api.call('POST', `/users/${encodeURIComponent(email)}/resend`); toast(`Invite sent again to ${email}.`); }
+      catch (err) { toast(err instanceof Error ? err.message : 'Could not resend.'); }
+      return;
+    }
     if (ds.showdel) {
       const id = ds.showdel;
       if (deletedItems.has(id)) { deletedItems.delete(id); render(); return; }
@@ -599,6 +652,13 @@ function bindEvents() {
       const fields = readForm(i);
       editing = false;
       await write(() => api.call('PATCH', `/items/${encodeURIComponent(i.id)}`, { fields, expectedVersion: i.version }), 'Saved.');
+    }
+    if (form.id === 'inviteform') {
+      const email = String(new FormData(form).get('email') ?? '').trim().toLowerCase();
+      const btn = form.querySelector('button[type=submit]') as HTMLButtonElement;
+      btn.disabled = true;
+      try { await api.call('POST', '/users', { email }); closeDialog(); toast(`Invite sent to ${email}.`); people = null; render(); }
+      catch (err) { btn.disabled = false; toast(err instanceof Error ? err.message : 'Could not invite.'); }
     }
     if (form.id === 'harnessform') {
       const f = new FormData(form);

@@ -32,7 +32,7 @@ const root = path.resolve(import.meta.dirname, '../..');
  *
  *   tracker.aws.karman.dev  ->  CloudFront
  *     /         -> S3 (the web app)
- *     /api/*    -> HTTP API -> tracker-api Lambda (Cognito JWT checked by API Gateway)
+ *     /api/*    -> HTTP API -> tracker-api Lambda (Cognito JWT checked by API Gateway; everyone in tracker-users can sign in)
  *     /mcp      -> HTTP API -> tracker-mcp Lambda (harness key checked in the Lambda)
  *   every night: tracker-backup Lambda -> s3://tracker-backups-<account>/tracker-data/<date>.json.gz
  */
@@ -55,6 +55,37 @@ export class TrackerStack extends Stack {
         partitionKey: { name: 'gsi1pk', type: AttributeType.STRING },
         sortKey: { name: 'gsi1sk', type: AttributeType.STRING },
       }],
+    });
+
+    // ---------- login for the web app ----------
+    const webUrl = `https://${domainName}/`;
+    const userPool = new UserPool(this, 'UserPool', {
+      userPoolName: n('users'),
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      userInvitation: {
+        emailSubject: 'You are invited to Tracker',
+        emailBody: `<p>You can now sign in to Tracker at <a href="${webUrl}">${domainName}</a>.</p>`
+          + '<p>Email: {username}<br>Temporary password: <b>{####}</b></p>'
+          + '<p>On your first sign-in you choose your own password. The temporary password works for 7 days.</p>',
+      },
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    userPool.addDomain('UserPoolDomain', { cognitoDomain: { domainPrefix: config.cognitoDomainPrefix } });
+    const client = new UserPoolClient(this, 'WebClient', {
+      userPool,
+      userPoolClientName: n('web'),
+      generateSecret: false,
+      authFlows: {},
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, OAuthScope.PROFILE],
+        callbackUrls: [webUrl, `${config.localDevOrigin}/`],
+        logoutUrls: [webUrl, `${config.localDevOrigin}/`],
+      },
+      accessTokenValidity: Duration.hours(1),
+      idTokenValidity: Duration.hours(1),
+      refreshTokenValidity: Duration.days(30),
     });
 
     // ---------- functions ----------
@@ -91,7 +122,12 @@ export class TrackerStack extends Stack {
       resources: [table.tableArn, `${table.tableArn}/index/*`],
     });
     const mcpFn = fn('mcp', 'packages/backend/src/mcp/handler.ts', { statements: [dataAccess] });
-    const apiFn = fn('api', 'packages/backend/src/api/handler.ts', { statements: [dataAccess] });
+    const apiFn = fn('api', 'packages/backend/src/api/handler.ts', {
+      environment: { USER_POOL_ID: userPool.userPoolId },
+      statements: [dataAccess, new PolicyStatement({
+        effect: Effect.ALLOW, actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminCreateUser'], resources: [userPool.userPoolArn],
+      })],
+    });
 
     // ---------- nightly backup: the whole table as one file in S3 ----------
     const backups = new Bucket(this, 'BackupBucket', {
@@ -116,31 +152,6 @@ export class TrackerStack extends Stack {
       description: 'tracker: back up tracker-data to S3 every night at 02:00 UTC',
       schedule: Schedule.cron({ minute: '0', hour: '2' }),
       targets: [new LambdaFunction(backupFn, { retryAttempts: 2 })],
-    });
-
-    // ---------- login for the web app ----------
-    const userPool = new UserPool(this, 'UserPool', {
-      userPoolName: n('users'),
-      selfSignUpEnabled: false,
-      signInAliases: { email: true },
-      removalPolicy: RemovalPolicy.RETAIN,
-    });
-    userPool.addDomain('UserPoolDomain', { cognitoDomain: { domainPrefix: config.cognitoDomainPrefix } });
-    const webUrl = `https://${domainName}/`;
-    const client = new UserPoolClient(this, 'WebClient', {
-      userPool,
-      userPoolClientName: n('web'),
-      generateSecret: false,
-      authFlows: {},
-      oAuth: {
-        flows: { authorizationCodeGrant: true },
-        scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, OAuthScope.PROFILE],
-        callbackUrls: [webUrl, `${config.localDevOrigin}/`],
-        logoutUrls: [webUrl, `${config.localDevOrigin}/`],
-      },
-      accessTokenValidity: Duration.hours(1),
-      idTokenValidity: Duration.hours(1),
-      refreshTokenValidity: Duration.days(30),
     });
 
     // ---------- HTTP API ----------
