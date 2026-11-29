@@ -195,3 +195,28 @@ details summary{cursor:pointer;font-size:14px;font-weight:600;min-height:36px;di
 .del li{padding:3px 0 3px calc(var(--d)*18px)}
 .menu .menuwho{display:none;padding:10px 12px 6px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line);margin-bottom:4px}
 @media(max-width:480px){.who,#asof{display:none}.menu .menuwho:not(:empty){display:block}}
+.menu .menulink{display:flex;align-items:center;gap:10px;padding:10px 12px;min-height:44px;border-radius:8px;color:inherit;text-decoration:none}
+.menu .menulink:hover{background:var(--soft)}
+.menu .menulink .icon{color:var(--mute)}
+.menu .menulink .sp{flex:1}
+/* landing */
+.landing{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(24px,5vw,64px);align-items:center;min-height:min(70vh,640px);padding:clamp(16px,4vw,48px) 0}
+.pitch h2{font-size:clamp(30px,4.4vw,46px);line-height:1.08;color:var(--ink);font-weight:700;letter-spacing:-.02em;margin:0 0 16px;text-wrap:balance}
+.pitch p{font-size:17px;color:var(--mute);max-width:46ch;margin:0 0 28px}
+.go.big{height:48px;padding:0 26px;font-size:16px}
+.sample{border:1px solid var(--line);border-radius:16px;padding:18px;background:var(--bg);box-shadow:0 24px 60px -28px rgba(0,0,0,.25)}
+.sample-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.sample-head .dot{width:10px;height:10px;box-shadow:0 0 0 3px light-dark(rgba(31,122,77,.18),rgba(52,181,116,.2))}
+.sample-head .sub{margin-left:auto;font-size:13px}
+.srow{display:flex;align-items:center;gap:10px;min-height:42px;border-bottom:1px solid var(--line);opacity:0;animation:rise .5s ease-out forwards;animation-delay:calc(var(--i) * 90ms)}
+.srow .t{flex:1;font-weight:600}
+.srow .sub{font-size:13px}
+.stl{position:relative;height:62px;margin-top:16px;border-radius:8px;background:var(--soft)}
+.stl i{position:absolute;height:8px;border-radius:4px;margin-top:9px}
+.stl i.done{background:light-dark(#1f7a4d,#34b574);opacity:.55}
+.stl i.doing{background:linear-gradient(90deg,light-dark(#1f7a4d,#34b574) 0 60%,transparent 60%);box-shadow:inset 0 0 0 1.5px light-dark(#1f7a4d,#34b574)}
+.stl i.plan{box-shadow:inset 0 0 0 1.5px var(--mute)}
+.stl .now{position:absolute;top:4px;bottom:4px;border-left:1.5px solid var(--coral)}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.srow{animation:none;opacity:1}}
+@media(max-width:760px){.landing{grid-template-columns:minmax(0,1fr);min-height:0}}
