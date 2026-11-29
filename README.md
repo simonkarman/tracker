@@ -119,7 +119,7 @@ curl -s https://tracker.aws.karman.dev/mcp -H "Authorization: Bearer $KEY" -H 'c
 | Group | Tools |
 |---|---|
 | Guides | `list_guides`, `read_guide` |
-| Sessions | `start_session`, `end_session`, `get_brief` |
+| Sessions | `start_session`, `link_session`, `end_session`, `get_brief` |
 | Items | `get_item`, `find_items`, `list_ready`, `create_item`, `update_item`, `delete_item`, `list_deleted`, `restore_deleted`, `add_dependency`, `remove_dependency`, `add_comment` |
 
 Guides live in `packages/core/src/guides.ts`. They are the same for every tracker; anything

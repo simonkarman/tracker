@@ -70,9 +70,13 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'start_session', title: 'Start a session', readOnly: false,
     description: 'Start working on one item: marks it in progress, logs the session, and returns the session brief with all context. Call this first when the owner starts a session.',
-    inputSchema: obj({ itemId: str('The item to work on.'), sessionType: str('Kind of session, e.g. "car" or "desk". Defaults to the item\'s own.') }, ['itemId']),
+    inputSchema: obj({
+      itemId: str('The item to work on.'),
+      sessionType: str('Kind of session, e.g. "car" or "desk". Defaults to the item\'s own.'),
+      url: str('A link back to this chat, if you know it: the claude.ai chat or Claude Code session URL, or codex://threads/<thread id>. The owner opens it from the tracker.'),
+    }, ['itemId']),
     run: async (s, a) => {
-      const r = await s.startSession(reqStr(a, 'itemId'), a.sessionType as string | undefined);
+      const r = await s.startSession(reqStr(a, 'itemId'), a.sessionType as string | undefined, a.url as string | undefined);
       const item = r.view.get(r.item.id)!;
       return buildBrief(r.view, item, { sessionType: r.item.sessions.at(-1)?.type, sessionId: r.sessionId, harnessId: s.author });
     },
@@ -82,6 +86,12 @@ export const TOOLS: ToolDef[] = [
     description: 'Close a session after the finish-session steps. Does not change the item\'s status.',
     inputSchema: obj({ sessionId: str('The session id from start_session, e.g. "t-abc123~2".') }, ['sessionId']),
     run: async (s, a) => { await s.endSession(reqStr(a, 'sessionId')); return 'Session closed.'; },
+  },
+  {
+    name: 'link_session', title: 'Link a session to its chat', readOnly: false,
+    description: 'Save the link back to the chat of a session, so the owner can open it from the tracker. Use it when you learn the link after start_session. An empty url removes the link.',
+    inputSchema: obj({ sessionId: str('The session id from start_session, e.g. "t-abc123~2".'), url: str('https://claude.ai/chat/<id>, https://claude.ai/code/<session>, codex://threads/<thread id>, or another link to the chat.') }, ['sessionId', 'url']),
+    run: async (s, a) => { await s.linkSession(reqStr(a, 'sessionId'), String(a.url ?? '')); return a.url ? 'Session linked.' : 'Link removed.'; },
   },
   {
     name: 'get_brief', title: 'Get a brief', readOnly: true,

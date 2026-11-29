@@ -35,6 +35,10 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   L.push(`# ${t.name}`);
   L.push(`You're in ${opts.sessionId ? `session ${opts.sessionId}` : 'a session'} on ${item.level} ${item.id} from ${t.name}.` +
     (ty ? ` This is a ${ty.name.toLowerCase()} session of about ${ty.minutes} minutes.` : '') + ' The owner started it and guides it.');
+  const session = opts.sessionId ? item.sessions.find((x) => x.id === opts.sessionId) : undefined;
+  if (session && !session.url) {
+    L.push(`If you know the link to this chat, save it with link_session("${session.id}", url) so the owner can jump back to it.`);
+  }
 
   L.push('', '## Guides', 'Guides work like skills. Read one with read_guide(id) when you need it:');
   for (const g of FRAMEWORK.guides) L.push(`- ${g.id}: ${g.description}`);

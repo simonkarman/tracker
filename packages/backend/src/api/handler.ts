@@ -25,6 +25,7 @@ import { CognitoPeople, checkEmail, type People } from './users.ts';
  *   POST   /api/harnesses                        { id, name, launch, context?, destination? } -> key, shown once
  *   POST   /api/harnesses/{id}/rotate            -> new key, shown once
  *   POST   /api/harnesses/{id}/revoke
+ *   PUT    /api/sessions/{sessionId}/link        { url } -> sets or clears the link to the session's chat
  *   GET    /api/users                            everyone who can sign in
  *   POST   /api/users                            { email } -> invites them; Cognito emails a temporary password
  *   POST   /api/users/{email}/resend             sends the invite again
@@ -47,7 +48,7 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
     }
     const svc = new TrackerService(store, trackerId, 'simon');
     const people = () => { if (!getPeople) throw new Error('No user pool configured'); return getPeople(); };
-    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted', 'users'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
+    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted', 'users', 'sessions'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
 
     try {
       switch (route) {
@@ -107,6 +108,8 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           await store.putHarness({ ...cur, keyHash: k.keyHash, keyHint: k.keyHint, revokedAt: undefined });
           return json(200, { harness: cur.id, key: k.key });
         }
+        case 'PUT /sessions/:id/link':
+          return json(200, await svc.linkSession(parts[1], body.url as string | undefined));
         case 'GET /users':
           return json(200, await people().list());
         case 'POST /users':

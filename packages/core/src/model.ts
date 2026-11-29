@@ -170,6 +170,7 @@ export interface Framework {
  * MCP tools, in two groups. Guide tools teach; data tools read and change the tracker.
  *   Guides:   list_guides(), read_guide(id)
  *   Sessions: start_session(itemId, sessionType) -> brief + sessionId (marks the item in progress)
+ *             link_session(sessionId, url)  -- link back to the chat
  *             end_session(sessionId)
  *   Items:    get_item(id), find_items(query), list_ready(sessionType?)
  *             create_item(parentId, level, fields), update_item(id, fields)

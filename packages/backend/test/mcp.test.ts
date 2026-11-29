@@ -70,6 +70,11 @@ test('a full session through the tools', async () => {
   assert.match(brief, /Rarity is frequency/);
   const sid = `${t1.created}~1`;
   assert.match(brief, new RegExp(sid.replace('~', '~')));
+  assert.match(brief, /link_session\(/);
+  assert.equal((await call(h, 'link_session', { sessionId: sid, url: 'javascript:alert(1)' })).isError, true);
+  assert.equal((await call(h, 'link_session', { sessionId: sid, url: 'codex://threads/019a-thread' })).text, 'Session linked.');
+  const linked = JSON.parse((await call(h, 'get_item', { id: t1.created })).text);
+  assert.equal(linked.sessions[0].url, 'codex://threads/019a-thread');
 
   const sub = JSON.parse((await call(h, 'create_item', { parentId: t1.created, level: 'subtask', fields: { title: 'Retell the story' } })).text);
   assert.ok(sub.created.startsWith('s-'));

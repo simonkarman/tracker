@@ -175,7 +175,8 @@ export class TrackerService {
     return { restored: items.map((i) => i.id), dependenciesRestored: [...new Set(back)] };
   }
 
-  async startSession(id: string, sessionType?: string): Promise<{ item: Item; sessionId: string; view: TrackerView }> {
+  async startSession(id: string, sessionType?: string, url?: string): Promise<{ item: Item; sessionId: string; view: TrackerView }> {
+    const link = url ? checkLink(url) : undefined;
     const v = await this.view();
     const cur = this.must(v, id);
     if (cur.status === 'done') throw new UserError(`${cur.title} is already done. Set it back to todo first if there is more to do.`);
@@ -183,11 +184,26 @@ export class TrackerService {
     if (!type || !v.tracker.sessionTypes.some((t) => t.id === type)) throw new UserError(`Unknown session type ${sessionType}.`);
     const next = structuredClone(cur);
     const sid = makeSessionId(id, cur.sessions.length + 1);
-    next.sessions.push({ id: sid, harness: this.author, type, startedAt: nowIso() });
+    next.sessions.push({ id: sid, harness: this.author, type, startedAt: nowIso(), ...(link ? { url: link } : {}) });
     if (next.status === 'todo') { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
     next.version = cur.version + 1;
     await this.save(next, cur.version);
     return { item: next, sessionId: sid, view: await this.view() };
+  }
+
+  /** Sets or clears the link to a session's chat. */
+  async linkSession(sid: string, url: string | undefined): Promise<Item> {
+    const link = url?.trim() ? checkLink(url) : undefined;
+    const parsed = parseSessionId(sid);
+    if (!parsed) throw new UserError(`Not a session id: ${sid}.`);
+    const v = await this.view();
+    const cur = this.must(v, parsed.itemId);
+    const next = structuredClone(cur);
+    const s = next.sessions.find((x) => x.id === sid);
+    if (!s) throw new UserError(`No session ${sid}.`);
+    if (link) s.url = link; else delete s.url;
+    next.version = cur.version + 1;
+    return this.save(next, cur.version);
   }
 
   async endSession(sid: string): Promise<Item> {
@@ -202,6 +218,17 @@ export class TrackerService {
     next.version = cur.version + 1;
     return this.save(next, cur.version);
   }
+}
+
+/** A link to a chat: a web address or an app link like claude:// or codex://. Never script or data links. */
+export function checkLink(raw: string): string {
+  const url = raw.trim();
+  const m = /^([a-z][a-z0-9+.-]*):\/\/\S+$/i.exec(url);
+  if (!m || ['javascript', 'data', 'vbscript', 'file', 'blob'].includes(m[1].toLowerCase())) {
+    throw new UserError('A session link must be a web address or an app link, like https://claude.ai/chat/… or codex://threads/….');
+  }
+  if (url.length > 2000) throw new UserError('That link is too long.');
+  return url;
 }
 
 function applyPatch(item: Item, patch: ItemPatch, today: string) {

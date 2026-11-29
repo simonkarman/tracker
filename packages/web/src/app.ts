@@ -395,7 +395,7 @@ function drawer(id: string) {
     ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
     ${st.length ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}</ul></div>` : ''}
     ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
-    ${i.sessions.length ? `<div class="sec"><h3>Sessions</h3><ul class="list">${i.sessions.map((s) => `<li><span class="est">${typeIcon(s.type)}</span>${esc(hName(s.harness))} · ${esc(fmt(s.startedAt.slice(0, 10), false))}${s.endedAt ? '' : ' · open'}</li>`).join('')}</ul></div>` : ''}
+    ${i.sessions.length ? `<div class="sec"><h3>Sessions</h3><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
     <div class="sec"><h3>Comments</h3>
       ${i.comments.length ? `<ol class="chat">${i.comments.map((c) => {
         const mine = c.author === tracker.owner;
@@ -405,9 +405,9 @@ function drawer(id: string) {
     ${i.context ? `<details><summary>Context for everything below</summary><p class="ctx" style="white-space:pre-line">${esc(i.context)}</p></details>` : ''}
     ${inh.length ? `<details><summary>Inherited context</summary>${inh.map((a) => `<p class="ctx"><b>${esc(a.title)}</b> ${esc(a.context)}</p>`).join('')}</details>` : ''}
     <details><summary>Session brief</summary><p><button class="btn" data-copy="brief-text">Copy</button></p><pre class="brief" id="brief-text">${esc(buildBrief(v, i))}</pre></details>
-    <p class="sub" style="margin-top:16px;font-size:13px">${esc(i.id)} · version ${i.version} · changed ${esc(fmt(i.updatedAt.slice(0, 10), false))} by ${esc(i.updatedBy === tracker.owner ? cap(i.updatedBy) : hName(i.updatedBy))}</p>`;
+    <p class="sub" style="margin-top:16px;font-size:13px">Version ${i.version} · changed ${esc(fmt(i.updatedAt.slice(0, 10), false))} by ${esc(i.updatedBy === tracker.owner ? cap(i.updatedBy) : hName(i.updatedBy))}</p>`;
   $('drawer').innerHTML = `
-    <div class="dh"><div style="flex:1"><div class="crumbs">${anc.map((a) => `<button data-open="${esc(a.id)}">${esc(a.title)}</button><span>/</span>`).join('')}<span>${esc(i.level)}</span></div><h2>${esc(i.title)}</h2></div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
+    <div class="dh"><div style="flex:1"><div class="crumbs">${anc.map((a) => `<button data-open="${esc(a.id)}">${esc(a.title)}</button><span>/</span>`).join('')}<span>${esc(i.level)}</span><button class="idchip" data-copyid="${esc(i.id)}" title="Copy the id" aria-label="Copy the id ${esc(i.id)}">${esc(i.id)}${IC.copy}</button></div><h2>${esc(i.title)}</h2></div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
     <div class="db">${body}</div>`;
   document.body.classList.add('open');
 }
@@ -634,6 +634,40 @@ async function addChild(pid: string | null) {
   } catch (e) { toast(e instanceof Error ? e.message : 'Could not add.'); }
 }
 
+/** Ways to open a session's chat: the link itself, plus the Claude Desktop form of a claude.ai chat. */
+function sessionLinks(url: string): { label: string; href: string }[] {
+  const chat = /^(?:https:\/\/|claude:\/\/)claude\.ai\/chat\/([\w-]+)/i.exec(url);
+  if (chat) return [{ label: 'Claude', href: `https://claude.ai/chat/${chat[1]}` }, { label: 'Desktop', href: `claude://claude.ai/chat/${chat[1]}` }];
+  if (/^https:\/\/claude\.ai\/code\//i.test(url)) return [{ label: 'Claude Code', href: url }];
+  if (/^codex:\/\//i.test(url)) return [{ label: 'Codex', href: url }];
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(url);
+  if (!m || ['javascript', 'data', 'vbscript', 'file', 'blob'].includes(m[1].toLowerCase())) return [];
+  return [{ label: /^https?$/i.test(m[1]) ? m[2].replace(/^www\./, '') : m[1], href: url }];
+}
+function sessionRow(s: Item['sessions'][number]) {
+  const links = s.url ? sessionLinks(s.url) : [];
+  const a = (l: { label: string; href: string }, first: boolean) => `<a class="${first ? 'go primary' : 'btn'} sm" href="${esc(l.href)}"${/^https?:/i.test(l.href) ? ' target="_blank" rel="noopener"' : ''}>${first ? IC.ext : ''}${esc(l.label)}</a>`;
+  return `<li class="srow"><span class="est">${typeIcon(s.type)}</span><span class="smain"><span>${esc(hName(s.harness))} · ${esc(when(s.startedAt))}</span><span class="sub">${s.endedAt ? `ended ${esc(when(s.endedAt))}` : 'open'}</span></span>
+    <span class="slinks">${links.map((l, n) => a(l, n === 0)).join('')}<button class="btn sm" data-slink="${esc(s.id)}"${links.length ? ` aria-label="Change link"` : ''}>${links.length ? IC.edit : 'Add link'}</button></span></li>`;
+}
+function linkDialog(sid: string) {
+  const id = sid.split('~')[0], i = v.get(id), s = i?.sessions.find((x) => x.id === sid);
+  if (!i || !s) return;
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Link to the chat</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p class="sub" style="margin:0 0 12px">Paste the address of the chat for ${esc(i.title)}: a claude.ai chat or Claude Code link, or a Codex link like codex://threads/…</p>
+    <form class="form" id="linkform" data-sid="${esc(sid)}">
+      <label>Link<input name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" value="${esc(s.url ?? '')}" placeholder="https://claude.ai/chat/…"></label>
+      <div class="acts2">${s.url ? '<button class="btn" type="button" data-unlink>Remove link</button>' : ''}<button class="go primary" type="submit">Save</button></div>
+    </form>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+  (document.querySelector('#linkform input') as HTMLInputElement).focus();
+}
+async function saveLink(sid: string, url: string) {
+  closeDialog();
+  await write(() => api.call('PUT', `/sessions/${encodeURIComponent(sid)}/link`, { url }), url ? 'Session linked.' : 'Link removed.');
+}
+
 async function copyFrom(btn: HTMLElement, srcId: string) {
   const txt = $(srcId).textContent ?? '';
   const old = btn.innerHTML;
@@ -647,7 +681,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -671,6 +705,12 @@ function bindEvents() {
     if ('cancel' in ds && drawerId) { editing = false; drawer(drawerId); return; }
     if ('close' in ds || t.id === 'scrim') { closeDrawer(); return; }
     if (ds.deps) { depDialog(ds.deps); return; }
+    if (ds.slink) { linkDialog(ds.slink); return; }
+    if ('unlink' in ds) { const f = $('linkform') as HTMLFormElement; await saveLink(f.dataset.sid!, ''); return; }
+    if (ds.copyid) {
+      try { await navigator.clipboard.writeText(ds.copyid); toast(`Copied ${ds.copyid}.`); } catch { toast('Copy is not allowed here.'); }
+      return;
+    }
     if (ds.depfold && depFor) { if (depOpen.has(ds.depfold)) depOpen.delete(ds.depfold); else depOpen.add(ds.depfold); drawDeps(); return; }
     if ('savedeps' in ds && depFor) { await saveDeps(); return; }
     if (ds.undep && drawerId) { const id = drawerId, dep = ds.undep; await write(() => api.call('DELETE', `/items/${encodeURIComponent(id)}/dependencies/${encodeURIComponent(dep)}`), 'Dependency removed.'); return; }
@@ -747,6 +787,10 @@ function bindEvents() {
       const fields = readForm(i);
       editing = false;
       await write(() => api.call('PATCH', `/items/${encodeURIComponent(i.id)}`, { fields, expectedVersion: i.version }), 'Saved.');
+    }
+    if (form.id === 'linkform') {
+      await saveLink(form.dataset.sid!, String(new FormData(form).get('url') ?? '').trim());
+      return;
     }
     if (form.id === 'commentform' && drawerId) {
       const ta = $('commentin') as HTMLTextAreaElement;

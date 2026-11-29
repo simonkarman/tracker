@@ -327,3 +327,13 @@ details summary{cursor:pointer;font-size:14px;font-weight:600;min-height:36px;di
 .composer textarea{flex:1;border:0;background:none;color:var(--ink);font:16px/1.4 Inter,system-ui,sans-serif;resize:none;padding:6px 0;max-height:200px;outline:none;min-height:22px}
 .send{flex:none;width:34px;height:34px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);display:grid;place-items:center;cursor:pointer}
 .send:disabled{opacity:.4}
+
+/* ---------- sessions + id ---------- */
+.srow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0}
+.smain{flex:1;min-width:140px;display:grid}
+.slinks{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+a.go.sm,a.btn.sm{min-height:32px;padding:4px 12px;font-size:13px;text-decoration:none}
+.idchip{display:inline-flex;align-items:center;gap:4px;margin-left:6px;border:1px solid var(--line);background:var(--bg);color:var(--mute);border-radius:6px;padding:1px 6px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;min-height:24px}
+.idchip:hover{color:var(--ink);border-color:var(--ink)}
+.idchip .icon{width:12px;height:12px}
+.go.primary.sm{height:32px;padding:0 12px;font-size:13px}

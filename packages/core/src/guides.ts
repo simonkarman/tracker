@@ -145,7 +145,7 @@ Use \`get_item\` for anything else, such as outcomes of other items or comments.
 - \`planned\`: planned start and end. Epics need a planned start.
 - \`actual\`: filled by the tracker when work starts and ends.
 - \`description\`, \`context\`, \`outcome\`, \`links\`, \`comments\`: see \`where-info-goes\`.
-- \`sessions\`: logged by \`start_session\` and \`end_session\`. Never edit directly.
+- \`sessions\`: logged by \`start_session\` and \`end_session\`. Never edit directly. Each can hold a link back to its chat: pass \`url\` to \`start_session\`, or call \`link_session\` later.
 - \`version\`: goes up on every write. Pass it as \`expectedVersion\`.
 
 ## Deleting
