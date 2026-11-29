@@ -82,7 +82,7 @@ export class TrackerService {
     const cur = this.must(v, id);
     const dep = this.must(v, dependsOnId);
     if (id === dependsOnId) throw new UserError('An item can\'t depend on itself.');
-    if (reaches(v, dep.id, id)) throw new UserError(`That would make a loop: ${dep.title} already waits on ${cur.title}.`);
+    if (v.reaches(dep.id, id)) throw new UserError(`That would make a loop: ${dep.title} already waits on ${cur.title}.`);
     if (cur.dependsOn.includes(dependsOnId)) return cur;
     const next = { ...structuredClone(cur), dependsOn: [...cur.dependsOn, dependsOnId], version: cur.version + 1 };
     return this.save(next, cur.version);
@@ -214,12 +214,3 @@ function applyPatch(item: Item, patch: ItemPatch, today: string) {
   }
 }
 
-/** Does `from` (or anything it waits on) already wait on `target`? */
-function reaches(v: TrackerView, from: string, target: string, seen = new Set<string>()): boolean {
-  if (from === target) return true;
-  if (seen.has(from)) return false;
-  seen.add(from);
-  const i = v.get(from);
-  if (!i) return false;
-  return i.dependsOn.some((d) => reaches(v, d, target, seen)) || (!!i.parentId && reaches(v, i.parentId, target, seen));
-}

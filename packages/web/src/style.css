@@ -295,3 +295,35 @@ details summary{cursor:pointer;font-size:14px;font-weight:600;min-height:36px;di
 .pct{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
 .pct i{width:34px;height:5px;border-radius:3px;background:var(--line);overflow:hidden;position:relative}
 .pct i::after{content:'';position:absolute;inset:0;width:var(--p);background:var(--green);border-radius:3px}
+
+/* ---------- dependency picker ---------- */
+.dlg.wide{width:min(640px,calc(100vw - 24px));display:none;flex-direction:column;overflow:hidden}
+.dlg.wide.on{display:flex}
+.sech{display:flex;align-items:center;gap:8px;margin:0 0 6px}
+.sech h3{flex:1;margin:0}
+.btn.sm{min-height:32px;padding:4px 10px;font-size:13px}
+.depsearch{margin:14px 0 8px;height:40px}
+.deptree{overflow-y:auto;min-height:120px;max-height:min(56vh,520px);border:1px solid var(--line);border-radius:10px}
+.dr{display:flex;align-items:center;gap:2px;padding:0 8px 0 calc(var(--d)*20px + 4px);border-bottom:1px solid var(--line);min-height:44px}
+.dr:last-child{border-bottom:0}
+.dr label{flex:1;display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer;padding:6px 0}
+.dr input{width:18px;height:18px;accent-color:var(--green);flex:none;margin:0}
+.dr .dt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr.on{background:var(--greenBg)}
+.dr.off label{cursor:default;color:var(--mute)}
+.dr .sub{flex:none}
+.depfoot{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
+.depfoot .sp{flex:1}
+
+/* ---------- comments ---------- */
+.chat{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:10px}
+.msg{display:flex;flex-direction:column;align-items:flex-start;max-width:85%}
+.msg.mine{align-self:flex-end;align-items:flex-end}
+.who2{font-size:12px;color:var(--mute);margin:0 4px 3px}
+.bubble{background:var(--soft);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:8px 12px;font-size:15px;white-space:pre-line;overflow-wrap:anywhere}
+.msg.mine .bubble{background:var(--greenBg);border-color:color-mix(in srgb,var(--green) 25%,var(--line));border-radius:14px 14px 4px 14px}
+.composer{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--line);border-radius:22px;padding:5px 5px 5px 14px;background:var(--bg)}
+.composer:focus-within{border-color:var(--ink)}
+.composer textarea{flex:1;border:0;background:none;color:var(--ink);font:16px/1.4 Inter,system-ui,sans-serif;resize:none;padding:6px 0;max-height:200px;outline:none;min-height:22px}
+.send{flex:none;width:34px;height:34px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);display:grid;place-items:center;cursor:pointer}
+.send:disabled{opacity:.4}

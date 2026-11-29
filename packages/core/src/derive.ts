@@ -57,6 +57,15 @@ export class TrackerView {
     walk(i.id);
     return { done, total };
   }
+  /** Does `from` (or anything it or its parents wait on) already wait on `target`? Then `target` can't depend on `from`. */
+  reaches(from: ItemId, target: ItemId, seen = new Set<ItemId>()): boolean {
+    if (from === target) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    const i = this.get(from);
+    if (!i) return false;
+    return i.dependsOn.some((d) => this.reaches(d, target, seen)) || (!!i.parentId && this.reaches(i.parentId, target, seen));
+  }
   dependents(id: ItemId): Item[] { return this.tracker.items.filter((x) => x.dependsOn.includes(id)); }
 
   harnessOf(i: Item): { id: HarnessId; from?: Item } | undefined {

@@ -38,6 +38,11 @@ const $ = (id: string) => document.getElementById(id)!;
 const esc = (x: unknown) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const fmt = (s?: string, y = true) => s ? toDate(s).toLocaleDateString('en-GB', y ? { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' } : { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const when = (iso: string) => {
+  const d = new Date(iso), sameDay = iso.slice(0, 10) === new Date().toISOString().slice(0, 10);
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return sameDay ? time : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
+};
 
 /* ---------- loading ---------- */
 export async function startApp(config: WebConfig) {
@@ -385,15 +390,18 @@ function drawer(id: string) {
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
     <p style="white-space:pre-line">${esc(i.description) || '<span class="sub">No description yet.</span>'}</p>
     ${i.outcome ? `<div class="sec"><h3>Outcome</h3><p style="margin:0;white-space:pre-line">${esc(i.outcome)}</p></div>` : ''}
-    <div class="sec"><h3>Waits on</h3><ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>
-      <div class="acts2" style="margin-top:6px"><input class="txt-in" list="all-items" id="depin" placeholder="Add a dependency…" style="flex:1"><button class="btn" data-adddep>Add</button></div>
-      <datalist id="all-items">${tracker.items.filter((x) => x.id !== i.id && x.level !== 'subtask').map((x) => `<option value="${esc(x.title)} (${esc(x.id)})"></option>`).join('')}</datalist></div>
+    <div class="sec"><div class="sech"><h3>Waits on</h3><button class="btn sm" data-deps="${esc(i.id)}">${IC.in}${i.dependsOn.length ? 'Change' : 'Add'}</button></div>
+      ${b.length ? `<ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>` : '<p class="sub" style="margin:0">Nothing. Ready as soon as it is next.</p>'}</div>
     ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
     ${st.length ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}</ul></div>` : ''}
     ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
     ${i.sessions.length ? `<div class="sec"><h3>Sessions</h3><ul class="list">${i.sessions.map((s) => `<li><span class="est">${typeIcon(s.type)}</span>${esc(hName(s.harness))} · ${esc(fmt(s.startedAt.slice(0, 10), false))}${s.endedAt ? '' : ' · open'}</li>`).join('')}</ul></div>` : ''}
-    <div class="sec"><h3>Comments</h3>${i.comments.map((c) => `<p class="ctx"><b>${esc(c.author === tracker.owner ? cap(c.author) : hName(c.author))}</b> ${esc(c.body)}</p>`).join('')}
-      <div class="acts2"><input class="txt-in" id="commentin" placeholder="Add a comment…" style="flex:1"><button class="btn" data-comment>Add</button></div></div>
+    <div class="sec"><h3>Comments</h3>
+      ${i.comments.length ? `<ol class="chat">${i.comments.map((c) => {
+        const mine = c.author === tracker.owner;
+        return `<li class="msg${mine ? ' mine' : ''}"><span class="who2">${esc(mine ? cap(c.author) : hName(c.author))} · ${esc(when(c.at))}</span><div class="bubble">${esc(c.body)}</div></li>`;
+      }).join('')}</ol>` : ''}
+      <form class="composer" id="commentform"><textarea id="commentin" rows="1" placeholder="Write a comment…" aria-label="Comment"></textarea><button class="send" type="submit" aria-label="Send">${IC.send}</button></form></div>
     ${i.context ? `<details><summary>Context for everything below</summary><p class="ctx" style="white-space:pre-line">${esc(i.context)}</p></details>` : ''}
     ${inh.length ? `<details><summary>Inherited context</summary>${inh.map((a) => `<p class="ctx"><b>${esc(a.title)}</b> ${esc(a.context)}</p>`).join('')}</details>` : ''}
     <details><summary>Session brief</summary><p><button class="btn" data-copy="brief-text">Copy</button></p><pre class="brief" id="brief-text">${esc(buildBrief(v, i))}</pre></details>
@@ -465,6 +473,71 @@ function openStart(id: string, keep = false) {
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
 }
+/* ---------- dependency picker ---------- */
+let depFor: string | null = null;
+let depSel = new Set<string>();
+let depOpen = new Set<string>();
+let depQuery = '';
+function depDialog(id: string) {
+  const i = v.get(id);
+  if (!i) return;
+  depFor = id;
+  depSel = new Set(i.dependsOn.filter((d) => v.get(d)));
+  depQuery = '';
+  depOpen = new Set();
+  for (const x of [i.id, ...depSel]) for (const a of v.ancestors(v.get(x)!)) depOpen.add(a.id);
+  $('dlg').classList.add('wide');
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h2>Waits on</h2><p class="sub" style="margin:0">Pick what ${esc(i.title)} waits on. It is ready when all of them are done.</p></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <input class="txt-in depsearch" id="depsearch" type="search" placeholder="Search…" autocomplete="off" aria-label="Search items">
+    <div class="deptree" id="deptree" role="tree"></div>
+    <div class="depfoot"><span class="sub" id="depcount"></span><span class="sp"></span><button class="btn" data-closedlg>Cancel</button><button class="go primary" data-savedeps>Save</button></div>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+  drawDeps();
+}
+/** Why an item can't be picked, or undefined when it can. */
+function depBlock(i: Item, x: Item): string | undefined {
+  if (x.id === i.id) return 'this item';
+  if (v.ancestors(i).some((a) => a.id === x.id)) return 'contains it';
+  if (v.ancestors(x).some((a) => a.id === i.id)) return 'part of it';
+  if (!i.dependsOn.includes(x.id) && v.reaches(x.id, i.id)) return 'would loop';
+  return undefined;
+}
+function drawDeps() {
+  const i = v.get(depFor!)!;
+  const q = depQuery.trim().toLowerCase();
+  const match = (x: Item) => x.title.toLowerCase().includes(q);
+  const keep = new Set<string>();
+  if (q) for (const x of tracker.items) if (x.level !== 'subtask' && match(x)) { keep.add(x.id); for (const a of v.ancestors(x)) keep.add(a.id); }
+  const rows: string[] = [];
+  const walk = (pid: string | null, d: number) => {
+    for (const x of v.work(pid)) {
+      if (q && !keep.has(x.id)) continue;
+      const has = v.work(x.id).length > 0, ex = q ? true : depOpen.has(x.id);
+      const why = depBlock(i, x), on = depSel.has(x.id);
+      rows.push(`<div class="dr${why ? ' off' : ''}${on ? ' on' : ''}" style="--d:${d}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
+        <button class="chev${has && !q ? '' : ' none'}" data-depfold="${esc(x.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(x.title)}"${has && !q ? '' : ' tabindex="-1"'}>${IC.chev}</button>
+        <label><input type="checkbox" data-deppick="${esc(x.id)}"${on ? ' checked' : ''}${why ? ' disabled' : ''}>${stIcon(x)}<span class="dt">${esc(x.title)}</span><span class="sub">${why ? esc(why) : esc(x.level)}</span></label></div>`);
+      if (has && ex) walk(x.id, d + 1);
+    }
+  };
+  walk(null, 0);
+  $('deptree').innerHTML = rows.join('') || '<p class="empty">Nothing matches.</p>';
+  const add = [...depSel].filter((x) => !i.dependsOn.includes(x)).length, rm = i.dependsOn.filter((x) => !depSel.has(x)).length;
+  $('depcount').textContent = `${depSel.size} picked${add || rm ? ` · ${[add ? `${add} to add` : '', rm ? `${rm} to remove` : ''].filter(Boolean).join(', ')}` : ''}`;
+}
+async function saveDeps() {
+  const i = v.get(depFor!)!;
+  const add = [...depSel].filter((x) => !i.dependsOn.includes(x)), rm = i.dependsOn.filter((x) => !depSel.has(x));
+  closeDialog();
+  if (!add.length && !rm.length) return;
+  const id = i.id;
+  await write(async () => {
+    for (const d of rm) await api.call('DELETE', `/items/${encodeURIComponent(id)}/dependencies/${encodeURIComponent(d)}`);
+    for (const d of add) await api.call('POST', `/items/${encodeURIComponent(id)}/dependencies`, { dependsOnId: d });
+  }, 'Dependencies saved.');
+}
+
 let statusFor: string | null = null;
 function statusDialog(id: string, pickDone = false) {
   const i = v.get(id);
@@ -490,7 +563,7 @@ async function setStatus(id: string, status: Item['status'], outcome?: string) {
   closeDialog();
   await write(() => api.call('PATCH', `/items/${encodeURIComponent(id)}`, { fields, expectedVersion: i.version }), `${i.title}: ${STATUS[status].toLowerCase()}.`);
 }
-function closeDialog() { $('dlg').classList.remove('on'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; }
+function closeDialog() { $('dlg').classList.remove('on', 'wide'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; depFor = null; }
 function showKey(title: string, key: string) {
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <p>Copy this key now. It is shown only once.</p><div class="keybox" id="newkey">${esc(key)}</div>
@@ -574,7 +647,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -597,23 +670,10 @@ function bindEvents() {
     if ('edit' in ds && drawerId) { editing = true; drawer(drawerId); return; }
     if ('cancel' in ds && drawerId) { editing = false; drawer(drawerId); return; }
     if ('close' in ds || t.id === 'scrim') { closeDrawer(); return; }
-    if ('adddep' in ds && drawerId) {
-      const val = (document.getElementById('depin') as HTMLInputElement).value;
-      const m = /\(([^()]+)\)\s*$/.exec(val);
-      const depId = m?.[1] ?? tracker.items.find((x) => x.title === val.trim())?.id;
-      if (!depId) { toast('Pick an item from the list.'); return; }
-      const id = drawerId;
-      await write(() => api.call('POST', `/items/${encodeURIComponent(id)}/dependencies`, { dependsOnId: depId }), 'Dependency added.');
-      return;
-    }
+    if (ds.deps) { depDialog(ds.deps); return; }
+    if (ds.depfold && depFor) { if (depOpen.has(ds.depfold)) depOpen.delete(ds.depfold); else depOpen.add(ds.depfold); drawDeps(); return; }
+    if ('savedeps' in ds && depFor) { await saveDeps(); return; }
     if (ds.undep && drawerId) { const id = drawerId, dep = ds.undep; await write(() => api.call('DELETE', `/items/${encodeURIComponent(id)}/dependencies/${encodeURIComponent(dep)}`), 'Dependency removed.'); return; }
-    if ('comment' in ds && drawerId) {
-      const body = (document.getElementById('commentin') as HTMLInputElement).value.trim();
-      if (!body) return;
-      const id = drawerId;
-      await write(() => api.call('POST', `/items/${encodeURIComponent(id)}/comments`, { body }));
-      return;
-    }
     if ('addtype' in ds) {
       const n = tracker.sessionTypes.length + 1;
       const types = [...tracker.sessionTypes, { id: `type-${n}`, name: 'New type', minutes: 60, icon: 'clock', style: '' }];
@@ -688,6 +748,16 @@ function bindEvents() {
       editing = false;
       await write(() => api.call('PATCH', `/items/${encodeURIComponent(i.id)}`, { fields, expectedVersion: i.version }), 'Saved.');
     }
+    if (form.id === 'commentform' && drawerId) {
+      const ta = $('commentin') as HTMLTextAreaElement;
+      const body = ta.value.trim();
+      if (!body) return;
+      const id = drawerId;
+      ta.disabled = true;
+      await write(() => api.call('POST', `/items/${encodeURIComponent(id)}/comments`, { body }));
+      queueMicrotask(() => { const n = document.getElementById('commentin') as HTMLTextAreaElement | null; n?.focus(); document.querySelector('.chat .msg:last-child')?.scrollIntoView({ block: 'nearest' }); });
+      return;
+    }
     if (form.id === 'doneform' && statusFor) {
       await setStatus(statusFor, 'done', String(new FormData(form).get('outcome') ?? ''));
       return;
@@ -708,6 +778,7 @@ function bindEvents() {
   });
   document.addEventListener('change', async (e) => {
     const t = e.target as HTMLInputElement, ds = t.dataset;
+    if (ds.deppick && depFor) { if (t.checked) depSel.add(ds.deppick); else depSel.delete(ds.deppick); drawDeps(); return; }
     if (ds.cap !== undefined || ds.note !== undefined) {
       const week = ds.cap ?? ds.note!;
       const cur = tracker.weeks.find((w) => w.week === week);
@@ -726,7 +797,14 @@ function bindEvents() {
     else return;
     await write(() => api.call('PUT', '/settings', { sessionTypes: types }));
   });
+  document.addEventListener('input', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.id === 'depsearch' && depFor) { depQuery = (t as HTMLInputElement).value; drawDeps(); }
+    if (t.id === 'commentin') { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 200)}px`; }
+  });
   document.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.id === 'commentin' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ($('commentform') as HTMLFormElement).requestSubmit(); return; }
     if (e.key !== 'Escape') return;
     if ($('dlg').classList.contains('on')) { closeDialog(); return; }
     if (document.body.classList.contains('open')) closeDrawer();
