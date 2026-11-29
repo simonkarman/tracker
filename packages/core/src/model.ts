@@ -99,6 +99,24 @@ export interface Item {
   version: number;           // goes up by one on every write; used to stop two writers overwriting each other
 }
 
+/**
+ * A deletion that can still be undone. Deleting an item moves it and everything under it here;
+ * it can be restored as a whole for 48 hours, after which DynamoDB removes it (TTL on expiresAt).
+ */
+export interface DeletedEntry {
+  id: string;                // 'd-xxxxxx'
+  rootId: ItemId;            // the item that was deleted
+  rootTitle: string;
+  rootLevel: Level;
+  parentId: ItemId | null;   // restore puts it back here; the parent must still exist
+  itemCount: number;         // the item plus everything under it
+  deletedAt: IsoDateTime;
+  deletedBy: Author;
+  expiresAt: IsoDateTime;    // deletedAt + 48 hours
+  /** Dependencies other items had on the deleted ones; put back on restore. */
+  dependenciesRemoved: { itemId: ItemId; dependsOnId: ItemId }[];
+}
+
 /** Expected sessions in one week. Types not listed use Tracker.defaultCapacity. */
 export interface WeekCapacity {
   week: IsoDate;             // the Monday of the week

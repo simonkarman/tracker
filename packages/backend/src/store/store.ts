@@ -1,4 +1,4 @@
-import type { HarnessRecord, Item, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
+import type { DeletedEntry, HarnessRecord, Item, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
 
 export class VersionConflict extends Error {
   constructor(readonly itemId: string, readonly currentVersion: number | undefined) {
@@ -18,6 +18,12 @@ export interface Store {
   putItem(trackerId: string, item: Item, expectedVersion: number | undefined): Promise<void>;
   /** Deletes an item. expectedVersion undefined means "whatever version it is at". */
   deleteItem(trackerId: string, itemId: string, expectedVersion: number | undefined): Promise<void>;
+  /** Keeps a copy of deleted items for 48 hours. Written before the items themselves are deleted. */
+  putDeleted(trackerId: string, entry: DeletedEntry, items: Item[]): Promise<void>;
+  /** Entries that have not expired yet, newest first. */
+  listDeleted(trackerId: string): Promise<DeletedEntry[]>;
+  getDeleted(trackerId: string, deletionId: string): Promise<{ entry: DeletedEntry; items: Item[] } | undefined>;
+  removeDeleted(trackerId: string, deletionId: string): Promise<void>;
   putWeek(trackerId: string, week: WeekCapacity): Promise<void>;
   listHarnesses(trackerId: string): Promise<HarnessRecord[]>;
   putHarness(harness: HarnessRecord): Promise<void>;

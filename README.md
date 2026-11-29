@@ -70,6 +70,14 @@ npx cdk deploy GithubStack -c githubOidcProviderArn=<arn>    # or: reuse the pro
 The role can only be assumed from `main` of `simonkarman/tracker`. GitHub identifies the repo by its immutable ids (`repo:simonkarman@3499833/tracker@1475928121:ref:refs/heads/main`, set in `infra/lib/config.ts`), because repos created after 15 July 2026 use that format. It deploys through the CDK bootstrap
 roles and may also read stack outputs, upload the web app and invalidate CloudFront.
 
+## Deleting and restoring
+
+Deleting an item also deletes everything under it. For 48 hours the deletion can be undone as a whole,
+from Recently deleted in the web app's menu or with the MCP tools `list_deleted` and `restore_deleted`.
+Restoring also puts back the dependencies other items had on it. Deleted items are kept as
+`DELETED#<id>` records; DynamoDB's TTL (`expiresAt`) removes them after 48 hours. A deletion whose
+parent was deleted later can only come back after that parent is restored.
+
 ## Backups
 
 Every night `tracker-backup` writes the whole table as one gzipped JSON file to
@@ -109,7 +117,7 @@ curl -s https://tracker.aws.karman.dev/mcp -H "Authorization: Bearer $KEY" -H 'c
 |---|---|
 | Guides | `list_guides`, `read_guide` |
 | Sessions | `start_session`, `end_session`, `get_brief` |
-| Items | `get_item`, `find_items`, `list_ready`, `create_item`, `update_item`, `delete_item`, `add_dependency`, `remove_dependency`, `add_comment` |
+| Items | `get_item`, `find_items`, `list_ready`, `create_item`, `update_item`, `delete_item`, `list_deleted`, `restore_deleted`, `add_dependency`, `remove_dependency`, `add_comment` |
 
 Guides live in `packages/core/src/guides.ts`. They are the same for every tracker; anything
 project-specific goes in the tracker's settings or items.

@@ -49,6 +49,7 @@ export class TrackerStack extends Stack {
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
       deletionProtection: true,
       removalPolicy: RemovalPolicy.RETAIN,
+      timeToLiveAttribute: 'expiresAt', // removes deleted items 48 hours after deletion
       globalSecondaryIndexes: [{
         indexName: n('key-index'),
         partitionKey: { name: 'gsi1pk', type: AttributeType.STRING },
@@ -86,7 +87,7 @@ export class TrackerStack extends Stack {
     };
     const dataAccess = new PolicyStatement({
       effect: Effect.ALLOW,
-      actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:Query'],
+      actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:Query', 'dynamodb:BatchWriteItem'],
       resources: [table.tableArn, `${table.tableArn}/index/*`],
     });
     const mcpFn = fn('mcp', 'packages/backend/src/mcp/handler.ts', { statements: [dataAccess] });

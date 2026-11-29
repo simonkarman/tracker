@@ -1,10 +1,13 @@
 import {
-  NEXT_LEVEL, TrackerView, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
-  type Author, type Item, type Level,
+  NEXT_LEVEL, TrackerView, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
+  type Author, type DeletedEntry, type Item, type Level,
 } from '@tracker/core';
 import { VersionConflict, type Store } from './store/store.ts';
 
 export class UserError extends Error {}
+
+/** How long a deletion can be undone. */
+export const RESTORE_HOURS = 48;
 
 /** Fields that can be changed with update_item / PATCH. Everything else is managed by the tracker. */
 export const EDITABLE = [
@@ -103,10 +106,10 @@ export class TrackerService {
   }
 
   /**
-   * Deletes an item and everything under it, for good. Other items that depended on any of
-   * them lose that dependency. Returns the ids that were deleted.
+   * Deletes an item and everything under it. They stay restorable as a whole for 48 hours
+   * (see restoreDeleted); other items that depended on any of them lose that dependency.
    */
-  async deleteItem(id: string, expectedVersion?: number): Promise<{ deleted: string[]; dependenciesRemoved: string[] }> {
+  async deleteItem(id: string, expectedVersion?: number): Promise<{ deletionId: string; deleted: string[]; dependenciesRemoved: string[]; restorableUntil: string }> {
     const v = await this.view();
     const cur = this.must(v, id);
     if (expectedVersion !== undefined && cur.version !== expectedVersion) throw new VersionConflict(id, cur.version);
@@ -114,17 +117,62 @@ export class TrackerService {
     const walk = (i: Item) => { gone.push(i); v.children(i.id).forEach(walk); };
     walk(cur);
     const ids = new Set(gone.map((g) => g.id));
-    const touched: string[] = [];
+    const removed: DeletedEntry['dependenciesRemoved'] = [];
     for (const other of v.tracker.items) {
-      if (ids.has(other.id) || !other.dependsOn.some((d) => ids.has(d))) continue;
+      if (ids.has(other.id)) continue;
+      for (const d of other.dependsOn) if (ids.has(d)) removed.push({ itemId: other.id, dependsOnId: d });
+    }
+    const now = new Date();
+    const entry: DeletedEntry = {
+      id: newDeletionId(), rootId: cur.id, rootTitle: cur.title, rootLevel: cur.level, parentId: cur.parentId,
+      itemCount: gone.length, deletedAt: now.toISOString(), deletedBy: this.author,
+      expiresAt: new Date(now.getTime() + RESTORE_HOURS * 3600_000).toISOString(), dependenciesRemoved: removed,
+    };
+    // Keep the copy first, so nothing is lost if a later step fails.
+    await this.store.putDeleted(this.trackerId, entry, gone);
+    for (const otherId of new Set(removed.map((r) => r.itemId))) {
+      const other = v.get(otherId)!;
       const next = { ...structuredClone(other), dependsOn: other.dependsOn.filter((d) => !ids.has(d)), version: other.version + 1 };
       await this.save(next, other.version);
-      touched.push(other.id);
     }
-    // Children first, the item itself last, so a failure never leaves orphans without a parent.
+    // Children first, the item itself last, so a failure never leaves items without a parent.
     for (const g of gone.slice(1).reverse()) await this.store.deleteItem(this.trackerId, g.id, undefined);
     await this.store.deleteItem(this.trackerId, cur.id, cur.version);
-    return { deleted: gone.map((g) => g.id), dependenciesRemoved: touched };
+    return { deletionId: entry.id, deleted: gone.map((g) => g.id), dependenciesRemoved: [...new Set(removed.map((r) => r.itemId))], restorableUntil: entry.expiresAt };
+  }
+
+  listDeleted(): Promise<DeletedEntry[]> { return this.store.listDeleted(this.trackerId); }
+
+  async getDeleted(deletionId: string) {
+    const d = await this.store.getDeleted(this.trackerId, deletionId);
+    if (!d || d.entry.expiresAt <= new Date().toISOString()) throw new UserError(`No deletion ${deletionId}, or it is older than ${RESTORE_HOURS} hours.`);
+    return d;
+  }
+
+  /** Puts a deleted item and everything under it back, with the dependencies others had on them. */
+  async restoreDeleted(deletionId: string): Promise<{ restored: string[]; dependenciesRestored: string[] }> {
+    const { entry, items } = await this.getDeleted(deletionId);
+    const v = await this.view();
+    if (entry.parentId && !v.get(entry.parentId)) {
+      const parentDeletion = (await this.listDeleted()).find((d) => d.rootId === entry.parentId);
+      throw new UserError(`The parent of ${entry.rootTitle} no longer exists.` +
+        (parentDeletion ? ` Restore "${parentDeletion.rootTitle}" (${parentDeletion.id}) first.` : ''));
+    }
+    const clash = items.find((i) => v.get(i.id));
+    if (clash) throw new UserError(`An item with id ${clash.id} exists again, so this can't be restored.`);
+    // Parents before children.
+    const depth = (i: Item) => { let d = 0, p = i.parentId; while (p && items.some((x) => x.id === p)) { d++; p = items.find((x) => x.id === p)!.parentId; } return d; };
+    for (const i of [...items].sort((a, b) => depth(a) - depth(b))) await this.save({ ...i, version: i.version + 1 }, undefined);
+    const after = await this.view();
+    const back: string[] = [];
+    for (const r of entry.dependenciesRemoved) {
+      const other = after.get(r.itemId);
+      if (!other || other.dependsOn.includes(r.dependsOnId)) continue;
+      await this.save({ ...structuredClone(other), dependsOn: [...other.dependsOn, r.dependsOnId], version: other.version + 1 }, other.version);
+      back.push(other.id);
+    }
+    await this.store.removeDeleted(this.trackerId, deletionId);
+    return { restored: items.map((i) => i.id), dependenciesRestored: [...new Set(back)] };
   }
 
   async startSession(id: string, sessionType?: string): Promise<{ item: Item; sessionId: string; view: TrackerView }> {

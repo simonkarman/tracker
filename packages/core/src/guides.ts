@@ -149,9 +149,10 @@ Use \`get_item\` for anything else, such as outcomes of other items or comments.
 - \`version\`: goes up on every write. Pass it as \`expectedVersion\`.
 
 ## Deleting
-\`delete_item\` removes an item and everything under it, for good, and drops any dependencies on them.
-Only use it after the owner says yes, and tell them first how many items will go. Finished work is
-marked \`done\`, never deleted.
+\`delete_item\` removes an item and everything under it, and drops any dependencies on them. For 48 hours
+the deletion can be undone as a whole: \`list_deleted\` shows it and \`restore_deleted(deletionId)\` puts
+everything back, including those dependencies. Only delete after the owner says yes, and tell them first how
+many items will go. Finished work is marked \`done\`, never deleted.
 `,
   },
   {

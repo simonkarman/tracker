@@ -1,6 +1,6 @@
 import {
   NEXT_LEVEL, TrackerView, addDays, buildBrief, maxDate, minDate, todayIso, toDate,
-  type Harness, type Item, type Level, type Sessions, type Tracker,
+  type DeletedEntry, type Harness, type Item, type Level, type Sessions, type Tracker,
 } from '@tracker/core';
 import modelSource from '@tracker/core/src/model.ts?raw';
 import { Api, ApiError } from './api.ts';
@@ -8,9 +8,9 @@ import { logout, type WebConfig } from './auth.ts';
 import { IC } from './icons.ts';
 
 /* ---------- state ---------- */
-type View = 'ready' | 'board' | 'timeline' | 'access' | 'model';
+type View = 'ready' | 'board' | 'timeline' | 'access' | 'model' | 'deleted';
 type Guide = { id: string; name: string; description: string };
-const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'model'];
+const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'model', 'deleted'];
 const PALETTE = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
 const KIND = { done: 'Done', doing: 'In progress', ready: 'Ready', wait: 'Waiting' } as const;
 type Kind = keyof typeof KIND;
@@ -47,7 +47,7 @@ export async function startApp(config: WebConfig) {
   await reload();
   for (const i of tracker.items) if ((i.level === 'epic' && i.status !== 'done') || (i.level !== 'epic' && i.status === 'in_progress')) open.add(i.id);
   $('tabs').classList.remove('hidden');
-  $('menuwrap').classList.remove('hidden');
+  for (const el of document.querySelectorAll('.app-only')) el.classList.remove('hidden');
   route();
 }
 
@@ -61,12 +61,13 @@ async function reload() {
   figs();
 }
 
-function toast(msg: string) {
+function toast(msg: string, action?: { label: string; run: () => void }) {
   const t = $('toast');
-  t.textContent = msg;
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button id="toastact">${esc(action.label)}</button>` : ''}`;
   t.hidden = false;
+  if (action) $('toastact').onclick = () => { t.hidden = true; action.run(); };
   clearTimeout((t as unknown as { _t?: number })._t);
-  (t as unknown as { _t?: number })._t = window.setTimeout(() => { t.hidden = true; }, 3500);
+  (t as unknown as { _t?: number })._t = window.setTimeout(() => { t.hidden = true; }, action ? 8000 : 3500);
 }
 
 /** Run a write, reload, and keep the current screen. */
@@ -278,6 +279,46 @@ function vModel() {
     <div><h2>Guides</h2><ul class="list">${guides.map((g) => `<li><span><b>${esc(g.name)}</b> <span class="sub">${esc(g.id)}</span><br><span class="sub">${esc(g.description)}</span></span></li>`).join('')}</ul></div></div>`;
 }
 
+/* ---------- recently deleted ---------- */
+let deletedList: DeletedEntry[] | null = null;
+const deletedItems = new Map<string, Item[]>();
+const hoursLeft = (iso: string) => Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 3600_000));
+function deletedTree(d: DeletedEntry, items: Item[]) {
+  const order: { item: Item; depth: number }[] = [];
+  const walk = (pid: string | null, depth: number) => items.filter((x) => x.parentId === pid).sort((a, b) => a.position - b.position)
+    .forEach((x) => { order.push({ item: x, depth }); walk(x.id, depth + 1); });
+  walk(d.parentId, 0);
+  return `<ul>${order.map(({ item, depth }) => `<li style="--d:${depth}">${esc(cap(item.level))}: ${esc(item.title)}</li>`).join('')}</ul>`;
+}
+function vDeleted() {
+  if (!deletedList) { void loadDeleted(); return '<p class="empty">Loading…</p>'; }
+  if (!deletedList.length) return '<h2>Recently deleted</h2><p class="empty">Nothing was deleted in the last 48 hours.</p>';
+  return `<h2>Recently deleted</h2><p class="sub" style="margin:0 0 8px">A deleted item can be restored as a whole, with everything under it, for 48 hours.</p>
+    ${deletedList.map((d) => {
+      const items = deletedItems.get(d.id);
+      const parent = d.parentId ? v.get(d.parentId) : undefined;
+      const when = new Date(d.deletedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      const who = d.deletedBy === tracker.owner ? cap(d.deletedBy) : hName(d.deletedBy);
+      return `<div class="del"><div class="head"><span class="t"><b>${esc(d.rootTitle)}</b> <span class="sub">${esc(d.rootLevel)}${parent ? ` in ${esc(parent.title)}` : d.parentId ? ' (its parent is deleted too)' : ''}</span><br>
+        <span class="sub" style="font-size:13px">${d.itemCount} item${d.itemCount > 1 ? 's' : ''} · deleted ${esc(when)} by ${esc(who)} · ${hoursLeft(d.expiresAt)}h left</span></span>
+        ${d.itemCount > 1 ? `<button class="btn" data-showdel="${esc(d.id)}">${items ? 'Hide' : 'Show'} items</button>` : ''}
+        <button class="go primary" data-restore="${esc(d.id)}">${IC.restore}Restore</button></div>${items ? deletedTree(d, items) : ''}</div>`;
+    }).join('')}`;
+}
+async function loadDeleted() {
+  try { deletedList = await api.call<DeletedEntry[]>('GET', '/deleted'); } catch (e) { toast(e instanceof Error ? e.message : 'Could not load.'); deletedList = []; }
+  if (view === 'deleted') render();
+}
+async function restore(deletionId: string) {
+  try {
+    const r = await api.call<{ restored: string[] }>('POST', `/deleted/${encodeURIComponent(deletionId)}/restore`);
+    toast(`Restored ${r.restored.length} item${r.restored.length > 1 ? 's' : ''}.`);
+  } catch (e) { toast(e instanceof Error ? e.message : 'Could not restore.'); }
+  deletedList = null;
+  await reload();
+  render();
+}
+
 /* ---------- item detail ---------- */
 function drawer(id: string) {
   const i = v.get(id);
@@ -409,7 +450,7 @@ function harnessDialog() {
 
 /* ---------- routing ---------- */
 function render() {
-  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, model: vModel };
+  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, model: vModel, deleted: vDeleted };
   $('main').innerHTML = fns[view]();
   for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#menu button[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
   if (view === 'timeline') drawTimeline();
@@ -427,6 +468,7 @@ function route() {
   drawerId = null;
   editing = false;
   if ((VIEWS as string[]).includes(h)) view = h as View;
+  if (view === 'deleted') deletedList = null;
   render();
 }
 const closeDrawer = () => { location.hash = view; };
@@ -459,7 +501,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-logout],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-showdel],[data-restore],[data-logout],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -506,6 +548,15 @@ function bindEvents() {
       return;
     }
     if ('addharness' in ds) { harnessDialog(); return; }
+    if (ds.showdel) {
+      const id = ds.showdel;
+      if (deletedItems.has(id)) { deletedItems.delete(id); render(); return; }
+      try { const d = await api.call<{ items: Item[] }>('GET', `/deleted/${encodeURIComponent(id)}`); deletedItems.set(id, d.items); }
+      catch (err) { toast(err instanceof Error ? err.message : 'Could not load.'); }
+      render();
+      return;
+    }
+    if (ds.restore) { await restore(ds.restore); return; }
     if (ds.delete) {
       const i = v.get(ds.delete);
       if (!i) return;
@@ -514,11 +565,11 @@ function bindEvents() {
       count(i);
       const needs = v.dependents(i.id).length;
       confirmDialog(`Delete “${i.title}”?`,
-        `${n ? `This also deletes the ${n} item${n > 1 ? 's' : ''} under it. ` : ''}${needs ? `${needs} item${needs > 1 ? 's' : ''} that wait on it will stop waiting. ` : ''}This can’t be undone.`,
+        `${n ? `This also deletes the ${n} item${n > 1 ? 's' : ''} under it. ` : ''}${needs ? `${needs} item${needs > 1 ? 's' : ''} that wait on it will stop waiting. ` : ''}You can restore it for 48 hours from Recently deleted in the menu.`,
         'Delete', async () => {
           try {
-            await api.call('DELETE', `/items/${encodeURIComponent(i.id)}`, { expectedVersion: i.version });
-            toast(`Deleted ${n + 1} item${n ? 's' : ''}.`);
+            const r = await api.call<{ deletionId: string }>('DELETE', `/items/${encodeURIComponent(i.id)}`, { expectedVersion: i.version });
+            toast(`Deleted ${n + 1} item${n ? 's' : ''}.`, { label: 'Undo', run: () => void restore(r.deletionId) });
           } catch (e) { toast(e instanceof ApiError && e.status === 409 ? 'Changed elsewhere. Reloaded; try again.' : e instanceof Error ? e.message : 'Could not delete.'); }
           await reload();
           location.hash = view;

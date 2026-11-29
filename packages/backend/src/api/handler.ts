@@ -13,6 +13,9 @@ import { TrackerService, UserError, type ItemPatch } from '../service.ts';
  *   POST   /api/items                            { parentId, level, fields }
  *   PATCH  /api/items/{id}                       { fields, expectedVersion }
  *   DELETE /api/items/{id}                       { expectedVersion } -> deletes it and everything under it
+ *   GET    /api/deleted                          deletions from the last 48 hours
+ *   GET    /api/deleted/{id}                     one deletion with its items
+ *   POST   /api/deleted/{id}/restore             puts it back
  *   POST   /api/items/{id}/dependencies          { dependsOnId }
  *   DELETE /api/items/{id}/dependencies/{dep}
  *   POST   /api/items/{id}/comments              { body }
@@ -38,7 +41,7 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
       catch { return json(400, { error: 'Body is not valid JSON.' }); }
     }
     const svc = new TrackerService(store, trackerId, 'simon');
-    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
+    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
 
     try {
       switch (route) {
@@ -52,6 +55,12 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           return json(200, await svc.updateItem(parts[1], body.fields as ItemPatch, body.expectedVersion as number | undefined));
         case 'DELETE /items/:id':
           return json(200, await svc.deleteItem(parts[1], body.expectedVersion as number | undefined));
+        case 'GET /deleted':
+          return json(200, await svc.listDeleted());
+        case 'GET /deleted/:id':
+          return json(200, await svc.getDeleted(parts[1]));
+        case 'POST /deleted/:id/restore':
+          return json(200, await svc.restoreDeleted(parts[1]));
         case 'POST /items/:id/dependencies':
           return json(200, await svc.addDependency(parts[1], body.dependsOnId as string));
         case 'DELETE /items/:id/dependencies/:id':

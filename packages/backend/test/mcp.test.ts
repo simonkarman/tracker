@@ -133,3 +133,45 @@ test('delete removes the item, everything under it and dependencies on them', as
   const tools = JSON.parse((await h(event('POST', '/mcp', rpc('tools/list')))).body!).result.tools;
   assert.equal(tools.find((t: { name: string }) => t.name === 'delete_item').annotations.destructiveHint, true);
 });
+
+test('a deletion can be restored as a whole within 48 hours', async () => {
+  const store = await setup();
+  const h = mcpHandler(() => store);
+  const id = async (parentId: string | null, level: string, title: string) =>
+    JSON.parse((await call(h, 'create_item', { parentId, level, fields: { title } })).text).created as string;
+  const epic = await id(null, 'epic', 'Art');
+  const feat = await id(epic, 'feature', 'World');
+  const task = await id(feat, 'task', 'Mood board');
+  await id(task, 'subtask', 'Sketch');
+  const other = await id(null, 'epic', 'Cards');
+  await call(h, 'add_dependency', { itemId: other, dependsOnId: task });
+
+  const del = JSON.parse((await call(h, 'delete_item', { id: feat })).text);
+  assert.equal(del.deleted.length, 3);
+  assert.match(del.deletionId, /^d-/);
+  const list = JSON.parse((await call(h, 'list_deleted', {})).text);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].rootTitle, 'World');
+  assert.equal(list[0].itemCount, 3);
+
+  // Deleting the parent too: the feature can't come back before the epic does.
+  const delEpic = JSON.parse((await call(h, 'delete_item', { id: epic })).text);
+  const blocked = await call(h, 'restore_deleted', { deletionId: del.deletionId });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.text, /Restore "Art"/);
+  await call(h, 'restore_deleted', { deletionId: delEpic.deletionId });
+
+  const back = JSON.parse((await call(h, 'restore_deleted', { deletionId: del.deletionId })).text);
+  assert.equal(back.restored.length, 3);
+  assert.deepEqual(back.dependenciesRestored, [other]);
+  const t = JSON.parse((await call(h, 'get_item', { id: task })).text);
+  assert.equal(t.parentId, feat);
+  assert.equal(t.derived.children.length, 1);
+  assert.deepEqual(JSON.parse((await call(h, 'get_item', { id: other })).text).dependsOn, [task]);
+  assert.equal((await call(h, 'list_deleted', {})).text, 'Nothing was deleted in the last 48 hours.');
+
+  // After 48 hours it is gone for good.
+  const again = JSON.parse((await call(h, 'delete_item', { id: task })).text);
+  store.deleted.get(`kmr/${again.deletionId}`)!.entry.expiresAt = '2000-01-01T00:00:00.000Z';
+  assert.equal((await call(h, 'restore_deleted', { deletionId: again.deletionId })).isError, true);
+});

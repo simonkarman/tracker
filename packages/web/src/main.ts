@@ -1,4 +1,4 @@
-import { getToken, login, type WebConfig } from './auth.ts';
+import { currentUser, getToken, login, type WebConfig } from './auth.ts';
 import { startApp } from './app.ts';
 import { IC } from './icons.ts';
 import './style.css';
@@ -10,13 +10,11 @@ const theme = () => (document.documentElement.dataset.theme as 'light' | 'dark' 
   ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 function paintTheme() {
   const next = theme() === 'dark' ? 'light' : 'dark';
-  const b = $('themebtn');
-  b.innerHTML = theme() === 'dark' ? IC.sun : IC.moon;
-  b.setAttribute('aria-label', `Switch to ${next} theme`);
-  b.title = `Switch to ${next} theme`;
-  $('menubtn').innerHTML = IC.gear;
+  $('themeitem').innerHTML = `${next === 'dark' ? IC.moon : IC.sun}<span>${next === 'dark' ? 'Dark' : 'Light'} theme</span>`;
+  $('menubtn').innerHTML = IC.menu;
 }
-$('themebtn').addEventListener('click', () => {
+document.addEventListener('click', (e) => {
+  if (!(e.target as HTMLElement).closest('[data-theme-toggle]')) return;
   const next = theme() === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem('theme', next); } catch { /* storage unavailable */ }
@@ -32,6 +30,7 @@ async function main() {
     $('login').onclick = () => login(cfg);
     return;
   }
+  $('who').textContent = $('menuwho').textContent = currentUser() ?? '';
   await startApp(cfg);
 }
 

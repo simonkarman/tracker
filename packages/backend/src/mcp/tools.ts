@@ -173,9 +173,24 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'delete_item', title: 'Delete an item', readOnly: false, destructive: true,
-    description: 'Delete an item and everything under it, for good. Only after the owner says yes: tell them the title and how many items go (get_item shows the children). Prefer status "done" for finished work.',
+    description: 'Delete an item and everything under it. It can be restored as a whole for 48 hours (restore_deleted). Only after the owner says yes: tell them the title and how many items go (get_item shows the children). Prefer status "done" for finished work.',
     inputSchema: obj({ id: str('Item id.'), expectedVersion: { type: 'number', description: 'The version you last read.' } }, ['id']),
     run: async (s, a) => json(await s.deleteItem(reqStr(a, 'id'), a.expectedVersion as number | undefined)),
+  },
+  {
+    name: 'list_deleted', title: 'List recently deleted', readOnly: true,
+    description: 'Deletions from the last 48 hours that can still be restored, newest first.',
+    inputSchema: obj({}),
+    run: async (s) => {
+      const list = await s.listDeleted();
+      return list.length ? json(list.map(({ dependenciesRemoved: _d, ...e }) => e)) : 'Nothing was deleted in the last 48 hours.';
+    },
+  },
+  {
+    name: 'restore_deleted', title: 'Restore a deletion', readOnly: false,
+    description: 'Put a deleted item back, with everything that was under it and the dependencies others had on it. Only after the owner says yes.',
+    inputSchema: obj({ deletionId: str('Id from list_deleted or delete_item, e.g. "d-k3f9a2".') }, ['deletionId']),
+    run: async (s, a) => json(await s.restoreDeleted(reqStr(a, 'deletionId'))),
   },
   {
     name: 'add_comment', title: 'Add a comment', readOnly: false,

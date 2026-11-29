@@ -22,7 +22,7 @@ export async function login(cfg: WebConfig) {
 }
 
 export function logout(cfg: WebConfig) {
-  for (const k of ['access', 'refresh', 'expires']) store.del(k);
+  for (const k of ['access', 'refresh', 'expires', 'idtoken']) store.del(k);
   location.assign(`${cfg.cognitoDomain}/logout?${new URLSearchParams({ client_id: cfg.clientId, logout_uri: redirectUri() })}`);
 }
 
@@ -32,8 +32,9 @@ async function token(cfg: WebConfig, body: Record<string, string>) {
     body: new URLSearchParams({ client_id: cfg.clientId, ...body }),
   });
   if (!r.ok) return undefined;
-  const t = await r.json() as { access_token: string; refresh_token?: string; expires_in: number };
+  const t = await r.json() as { access_token: string; id_token?: string; refresh_token?: string; expires_in: number };
   store.set('access', t.access_token);
+  if (t.id_token) store.set('idtoken', t.id_token);
   if (t.refresh_token) store.set('refresh', t.refresh_token);
   store.set('expires', String(Date.now() + (t.expires_in - 60) * 1000));
   return t.access_token;
@@ -52,4 +53,15 @@ export async function getToken(cfg: WebConfig): Promise<string | undefined> {
   if (access && Number(store.get('expires')) > Date.now()) return access;
   const refresh = store.get('refresh');
   return refresh ? token(cfg, { grant_type: 'refresh_token', refresh_token: refresh }) : undefined;
+}
+
+/** Name of the signed-in user, from the id token: name, else given name, else email. */
+export function currentUser(): string | undefined {
+  const t = store.get('idtoken');
+  if (!t) return undefined;
+  try {
+    const b = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const claims = JSON.parse(decodeURIComponent(escape(atob(b)))) as { name?: string; given_name?: string; email?: string };
+    return claims.name ?? claims.given_name ?? claims.email;
+  } catch { return undefined; }
 }

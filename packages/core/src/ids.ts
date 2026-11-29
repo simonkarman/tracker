@@ -10,6 +10,13 @@ export function newItemId(level: Level, random: () => number = Math.random): str
   return `${PREFIX[level]}-${s}`;
 }
 
+/** Id of a deletion that can be restored, e.g. "d-k3f9a2". */
+export function newDeletionId(random: () => number = Math.random): string {
+  let s = '';
+  for (let i = 0; i < 6; i++) s += ALPHABET[Math.floor(random() * ALPHABET.length)];
+  return `d-${s}`;
+}
+
 /** Session ids carry their item: "<itemId>~<n>". */
 export const sessionId = (itemId: string, n: number) => `${itemId}~${n}`;
 export function parseSessionId(id: string): { itemId: string; n: number } | undefined {
