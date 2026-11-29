@@ -39,6 +39,24 @@ export class TrackerView {
   root(i: Item): Item { const a = this.ancestors(i); return a.length ? a[a.length - 1] : i; }
   /** A unit of work: no children apart from subtasks. Forecasts are built from units. */
   isUnit(i: Item): boolean { return i.level !== 'subtask' && this.work(i.id).length === 0; }
+  /**
+   * How much of an item is done, counted in units of work (tasks, or items without work under them).
+   * A unit counts its subtasks instead. Returns total 0 when there is nothing to count.
+   */
+  progress(i: Item): { done: number; total: number } {
+    if (this.isUnit(i)) {
+      const st = this.subtasks(i.id);
+      return { done: st.filter((x) => x.status === 'done').length, total: st.length };
+    }
+    let done = 0, total = 0;
+    const walk = (id: ItemId) => {
+      for (const c of this.work(id)) {
+        if (this.isUnit(c)) { total++; if (c.status === 'done') done++; } else walk(c.id);
+      }
+    };
+    walk(i.id);
+    return { done, total };
+  }
   dependents(id: ItemId): Item[] { return this.tracker.items.filter((x) => x.dependsOn.includes(id)); }
 
   harnessOf(i: Item): { id: HarnessId; from?: Item } | undefined {

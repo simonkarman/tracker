@@ -13,6 +13,7 @@ type Person = { email: string; status: 'invited' | 'active' | 'other'; createdAt
 const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'guides', 'deleted'];
 const PALETTE = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
 const KIND = { done: 'Done', doing: 'In progress', ready: 'Ready', wait: 'Waiting' } as const;
+const STATUS = { todo: 'To do', in_progress: 'In progress', done: 'Done' } as const;
 type Kind = keyof typeof KIND;
 
 let api: Api;
@@ -157,11 +158,13 @@ function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } |
   const openD = i.dependsOn.some((x) => v.get(x) && v.get(x)!.status !== 'done');
   const cls = ['tr', i.level, i.status === 'done' ? 'done' : '', rel?.dep.has(i.id) ? 'isdep' : '', rel?.need.has(i.id) ? 'isneed' : '', focusId === i.id ? 'focus' : ''].join(' ');
   const nx = NEXT_LEVEL[i.level], ex = open.has(i.id);
+  const pg = has && !ex && i.status !== 'done' ? v.progress(i) : undefined;
+  const pct = pg && pg.done > 0 && pg.done < pg.total ? Math.min(99, Math.max(1, Math.round((pg.done / pg.total) * 100))) : null;
   return `<div class="${cls}" style="--d:${d};--c:${colorOf(i)}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
     <button class="chev${has ? '' : ' none'}" data-fold="${esc(i.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(i.title)}"${has ? '' : ' tabindex="-1"'}>${IC.chev}</button>
     ${stIcon(i)}${i.level === 'epic' ? '<span class="edot"></span>' : ''}${num ? `<span class="num">${num}</span>` : ''}
     <button class="tn" data-open="${esc(i.id)}">${esc(i.title)}</button>
-    <span class="tm">${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
+    <span class="tm">${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}${pct !== null ? `<span class="pct" title="${pg!.done} of ${pg!.total} done"><i style="--p:${pct}%"></i>${pct}%</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
       ${nd || nn ? `<button class="dep${openD ? ' open' : ''}" data-focus="${esc(i.id)}" aria-label="Dependencies of ${esc(i.title)}">${nd ? IC.in + nd : ''}${nn ? IC.out + nn : ''}</button>` : ''}</span>
     <button class="add${nx ? '' : ' none'}" ${nx ? `data-add="${esc(i.id)}" aria-label="Add ${nx}" title="Add ${nx}"` : 'tabindex="-1" aria-hidden="true"'}>${IC.plus}</button></div>`;
 }
@@ -377,7 +380,7 @@ function drawer(id: string) {
   const canStart = v.isUnit(i) && i.level !== 'subtask' && i.status !== 'done';
   const body = editing ? editForm(i) : `
     <div class="facts"><span class="ink">${stIcon(i)}${KIND[k]}</span>${v.estimateOf(i) ? `<span class="est">${estMini(v.estimateOf(i))}</span>` : ''}${h ? `<span>${esc(hName(h.id))}</span>` : ''}${date ? `<span>${date}</span>` : ''}${i.labels.length ? `<span>${esc(i.labels.join(', '))}</span>` : ''}</div>
-    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
+    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button><button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
     ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
     <p style="white-space:pre-line">${esc(i.description) || '<span class="sub">No description yet.</span>'}</p>
@@ -406,7 +409,6 @@ function editForm(i: Item) {
   return `<form class="form" id="editform">
     <label>Title<input name="title" value="${esc(i.title)}" required maxlength="80"></label>
     <div class="row2">
-      <label>Status<select name="status">${opt('todo', 'To do', i.status)}${opt('in_progress', 'In progress', i.status)}${opt('done', 'Done', i.status)}</select></label>
       ${i.level === 'task' ? `<label>Session type<select name="sessionType">${opt('', '—', i.sessionType ?? '')}${tracker.sessionTypes.map((t) => opt(t.id, t.name, i.sessionType)).join('')}</select></label>` : ''}
       ${hasKids ? `<label>Children<select name="childOrder">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select></label>` : ''}
       ${i.level !== 'subtask' ? `<label>Harness<select name="harness">${opt('', 'Inherit', i.harness ?? '')}${tracker.harnesses.map((h: Harness) => opt(h.id, h.name, i.harness)).join('')}</select></label>` : ''}
@@ -424,7 +426,7 @@ function editForm(i: Item) {
 function readForm(i: Item): Partial<Item> {
   const f = new FormData($('editform') as HTMLFormElement);
   const s = (k: string) => (f.get(k) as string | null) ?? undefined;
-  const out: Partial<Item> = { title: s('title')!.trim(), status: s('status') as Item['status'], description: s('description') ?? '', outcome: s('outcome') || undefined,
+  const out: Partial<Item> = { title: s('title')!.trim(), description: s('description') ?? '', outcome: s('outcome') || undefined,
     labels: (s('labels') ?? '').split(',').map((x) => x.trim()).filter(Boolean) };
   if (f.has('sessionType')) out.sessionType = s('sessionType') || undefined;
   if (f.has('childOrder')) out.childOrder = s('childOrder') as Item['childOrder'];
@@ -463,7 +465,32 @@ function openStart(id: string, keep = false) {
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
 }
-function closeDialog() { $('dlg').classList.remove('on'); $('dlgscrim').classList.remove('on'); start = null; }
+let statusFor: string | null = null;
+function statusDialog(id: string, pickDone = false) {
+  const i = v.get(id);
+  if (!i) return;
+  statusFor = id;
+  const askOutcome = pickDone && i.level !== 'subtask';
+  const opt = (st: Item['status'], k: Kind) => `<button class="stopt" data-setstatus="${st}" aria-pressed="${askOutcome ? st === 'done' : i.status === st}"><span class="st ${k}">${IC[k]}</span>${STATUS[st]}${i.status === st ? '<span class="sub">now</span>' : ''}</button>`;
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(i.title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <div class="stopts" role="group" aria-label="Status">${opt('todo', v.isReady(i) ? 'ready' : 'wait')}${opt('in_progress', 'doing')}${opt('done', 'done')}</div>
+    ${askOutcome ? `<form class="form" id="doneform">
+      <label>Outcome<textarea name="outcome" rows="4" placeholder="Where the work lives, or a short note on what came out of it.">${esc(i.outcome ?? '')}</textarea></label>
+      <div class="acts2"><button class="go primary" type="submit">${IC.done}Mark done</button></div>
+    </form>` : ''}`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+  if (askOutcome) queueMicrotask(() => (document.querySelector('#doneform textarea') as HTMLTextAreaElement | null)?.focus());
+}
+async function setStatus(id: string, status: Item['status'], outcome?: string) {
+  const i = v.get(id);
+  if (!i) return;
+  const fields: Partial<Item> = { status };
+  if (outcome !== undefined) fields.outcome = outcome.trim() || undefined;
+  closeDialog();
+  await write(() => api.call('PATCH', `/items/${encodeURIComponent(id)}`, { fields, expectedVersion: i.version }), `${i.title}: ${STATUS[status].toLowerCase()}.`);
+}
+function closeDialog() { $('dlg').classList.remove('on'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; }
 function showKey(title: string, key: string) {
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <p>Copy this key now. It is shown only once.</p><div class="keybox" id="newkey">${esc(key)}</div>
@@ -547,7 +574,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -595,6 +622,14 @@ function bindEvents() {
     }
     if ('addharness' in ds) { harnessDialog(); return; }
     if ('invite' in ds) { inviteDialog(); return; }
+    if (ds.status) { statusDialog(ds.status); return; }
+    if (ds.setstatus && statusFor) {
+      const id = statusFor, st = ds.setstatus as Item['status'], i = v.get(id)!;
+      if (st === 'done' && i.level !== 'subtask') { statusDialog(id, true); return; }
+      if (st === i.status) { closeDialog(); return; }
+      await setStatus(id, st);
+      return;
+    }
     if (ds.resend) {
       const email = ds.resend;
       try { await api.call('POST', `/users/${encodeURIComponent(email)}/resend`); toast(`Invite sent again to ${email}.`); }
@@ -652,6 +687,10 @@ function bindEvents() {
       const fields = readForm(i);
       editing = false;
       await write(() => api.call('PATCH', `/items/${encodeURIComponent(i.id)}`, { fields, expectedVersion: i.version }), 'Saved.');
+    }
+    if (form.id === 'doneform' && statusFor) {
+      await setStatus(statusFor, 'done', String(new FormData(form).get('outcome') ?? ''));
+      return;
     }
     if (form.id === 'inviteform') {
       const email = String(new FormData(form).get('email') ?? '').trim().toLowerCase();

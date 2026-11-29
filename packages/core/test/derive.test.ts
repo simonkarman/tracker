@@ -59,3 +59,15 @@ test('brief has every layer in order', () => {
   assert.match(b, /1\. Rework Aldous \(t-1, ready\)/);
   assert.match(b, /still waits on Rework Aldous/);
 });
+
+test('progress counts units of work, or a unit\'s subtasks', () => {
+  const extra = [
+    item({ id: 's-1', level: 'subtask', title: 'Step one', parentId: 't-1', status: 'done' }),
+    item({ id: 's-2', level: 'subtask', title: 'Step two', parentId: 't-1' }),
+  ];
+  const v = new TrackerView(tracker([...items.map((i) => i.id === 't-2' ? { ...i, status: 'done' as const } : i), ...extra]), '2026-11-28');
+  assert.deepEqual(v.progress(v.get('e-story')!), { done: 1, total: 3 });
+  assert.deepEqual(v.progress(v.get('f-ald')!), { done: 1, total: 2 });
+  assert.deepEqual(v.progress(v.get('t-1')!), { done: 1, total: 2 });
+  assert.deepEqual(v.progress(v.get('t-3')!), { done: 0, total: 0 });
+});
