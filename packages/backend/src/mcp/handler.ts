@@ -70,7 +70,7 @@ export function createHandler(getStore: () => Store) {
           return ok(msg.id, {
             tools: TOOLS.map((t) => ({
               name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-              annotations: { readOnlyHint: t.readOnly, destructiveHint: false, openWorldHint: false },
+              annotations: { readOnlyHint: t.readOnly, destructiveHint: !!t.destructive, openWorldHint: false },
             })),
           });
         case 'tools/call': {

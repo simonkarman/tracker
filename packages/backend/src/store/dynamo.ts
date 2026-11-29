@@ -1,5 +1,5 @@
 import { DynamoDBClient, ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { HarnessRecord, Item, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
 import { NotFound, VersionConflict, publicHarness, type Store } from './store.ts';
 
@@ -60,6 +60,24 @@ export class DynamoStore implements Store {
       if (e instanceof ConditionalCheckFailedException) {
         const cur = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `TRACKER#${trackerId}`, sk: `ITEM#${item.id}` } }));
         throw new VersionConflict(item.id, cur.Item?.version as number | undefined);
+      }
+      throw e;
+    }
+  }
+
+  async deleteItem(trackerId: string, itemId: string, expectedVersion: number | undefined) {
+    const Key = { pk: `TRACKER#${trackerId}`, sk: `ITEM#${itemId}` };
+    try {
+      await this.doc.send(new DeleteCommand({
+        TableName: this.table, Key,
+        ...(expectedVersion === undefined
+          ? { ConditionExpression: 'attribute_exists(pk)' }
+          : { ConditionExpression: 'version = :v', ExpressionAttributeValues: { ':v': expectedVersion } }),
+      }));
+    } catch (e) {
+      if (e instanceof ConditionalCheckFailedException) {
+        const cur = await this.doc.send(new GetCommand({ TableName: this.table, Key }));
+        throw new VersionConflict(itemId, cur.Item?.version as number | undefined);
       }
       throw e;
     }

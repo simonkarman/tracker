@@ -16,6 +16,8 @@ export interface Store {
   putSettings(settings: TrackerSettings): Promise<void>;
   /** Writes an item. expectedVersion undefined means "must not exist yet". */
   putItem(trackerId: string, item: Item, expectedVersion: number | undefined): Promise<void>;
+  /** Deletes an item. expectedVersion undefined means "whatever version it is at". */
+  deleteItem(trackerId: string, itemId: string, expectedVersion: number | undefined): Promise<void>;
   putWeek(trackerId: string, week: WeekCapacity): Promise<void>;
   listHarnesses(trackerId: string): Promise<HarnessRecord[]>;
   putHarness(harness: HarnessRecord): Promise<void>;

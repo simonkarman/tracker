@@ -11,6 +11,7 @@ export const config = {
   /** Cognito hosted-login domain prefix; must be unique within the region. */
   cognitoDomainPrefix: 'tracker-simonkarman',
   localDevOrigin: 'http://localhost:5173',
+  githubRepo: 'simonkarman/tracker',
 } as const;
 
 export const domainName = `${config.subdomain}.${config.zoneName}`;

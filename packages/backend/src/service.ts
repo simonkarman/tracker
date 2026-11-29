@@ -102,6 +102,31 @@ export class TrackerService {
     return this.save(next, cur.version);
   }
 
+  /**
+   * Deletes an item and everything under it, for good. Other items that depended on any of
+   * them lose that dependency. Returns the ids that were deleted.
+   */
+  async deleteItem(id: string, expectedVersion?: number): Promise<{ deleted: string[]; dependenciesRemoved: string[] }> {
+    const v = await this.view();
+    const cur = this.must(v, id);
+    if (expectedVersion !== undefined && cur.version !== expectedVersion) throw new VersionConflict(id, cur.version);
+    const gone: Item[] = [];
+    const walk = (i: Item) => { gone.push(i); v.children(i.id).forEach(walk); };
+    walk(cur);
+    const ids = new Set(gone.map((g) => g.id));
+    const touched: string[] = [];
+    for (const other of v.tracker.items) {
+      if (ids.has(other.id) || !other.dependsOn.some((d) => ids.has(d))) continue;
+      const next = { ...structuredClone(other), dependsOn: other.dependsOn.filter((d) => !ids.has(d)), version: other.version + 1 };
+      await this.save(next, other.version);
+      touched.push(other.id);
+    }
+    // Children first, the item itself last, so a failure never leaves orphans without a parent.
+    for (const g of gone.slice(1).reverse()) await this.store.deleteItem(this.trackerId, g.id, undefined);
+    await this.store.deleteItem(this.trackerId, cur.id, cur.version);
+    return { deleted: gone.map((g) => g.id), dependenciesRemoved: touched };
+  }
+
   async startSession(id: string, sessionType?: string): Promise<{ item: Item; sessionId: string; view: TrackerView }> {
     const v = await this.view();
     const cur = this.must(v, id);

@@ -112,3 +112,24 @@ test('web API: tracker, items and harness keys', async () => {
   const m = mcpHandler(() => store);
   assert.equal((await m(event('POST', '/mcp', rpc('ping'), harness.key))).statusCode, 401);
 });
+
+test('delete removes the item, everything under it and dependencies on them', async () => {
+  const store = await setup();
+  const h = mcpHandler(() => store);
+  const epic = JSON.parse((await call(h, 'create_item', { parentId: null, level: 'epic', fields: { title: 'Art' } })).text).created;
+  const feat = JSON.parse((await call(h, 'create_item', { parentId: epic, level: 'feature', fields: { title: 'World' } })).text).created;
+  const task = JSON.parse((await call(h, 'create_item', { parentId: feat, level: 'task', fields: { title: 'Mood board' } })).text).created;
+  const other = JSON.parse((await call(h, 'create_item', { parentId: null, level: 'epic', fields: { title: 'Cards' } })).text).created;
+  await call(h, 'add_dependency', { itemId: other, dependsOnId: task });
+  const stale = await call(h, 'delete_item', { id: feat, expectedVersion: 99 });
+  assert.equal(stale.isError, true);
+  const r = JSON.parse((await call(h, 'delete_item', { id: feat })).text);
+  assert.deepEqual(r.deleted.sort(), [feat, task].sort());
+  assert.deepEqual(r.dependenciesRemoved, [other]);
+  const left = JSON.parse((await call(h, 'find_items', {})).text).map((i: { id: string }) => i.id).sort();
+  assert.deepEqual(left, [epic, other].sort());
+  const o = JSON.parse((await call(h, 'get_item', { id: other })).text);
+  assert.deepEqual(o.dependsOn, []);
+  const tools = JSON.parse((await h(event('POST', '/mcp', rpc('tools/list')))).body!).result.tools;
+  assert.equal(tools.find((t: { name: string }) => t.name === 'delete_item').annotations.destructiveHint, true);
+});

@@ -15,13 +15,17 @@ fi
 npm test
 npm run typecheck
 
+# Ask before broadening IAM when run by hand; never ask in CI.
+APPROVAL=broadening
+if [[ "${CI:-}" == "true" ]]; then APPROVAL=never; fi
+
 echo "== tracker-certificate (us-east-1)"
-(cd infra && npx cdk deploy CertificateStack --require-approval broadening)
+(cd infra && npx cdk deploy CertificateStack --require-approval "$APPROVAL")
 CERT_ARN=$(aws cloudformation describe-stacks --region us-east-1 --stack-name tracker-certificate \
   --query "Stacks[0].Outputs[?OutputKey=='CertificateArn'].OutputValue" --output text)
 
 echo "== tracker ($REGION)"
-(cd infra && npx cdk deploy TrackerStack -c certificateArn="$CERT_ARN" --require-approval broadening)
+(cd infra && npx cdk deploy TrackerStack -c certificateArn="$CERT_ARN" --require-approval "$APPROVAL")
 out() {
   aws cloudformation describe-stacks --region "$REGION" --stack-name tracker \
     --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text

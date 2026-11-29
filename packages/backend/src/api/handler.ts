@@ -12,6 +12,7 @@ import { TrackerService, UserError, type ItemPatch } from '../service.ts';
  *   GET    /api/tracker                          everything the web app shows
  *   POST   /api/items                            { parentId, level, fields }
  *   PATCH  /api/items/{id}                       { fields, expectedVersion }
+ *   DELETE /api/items/{id}                       { expectedVersion } -> deletes it and everything under it
  *   POST   /api/items/{id}/dependencies          { dependsOnId }
  *   DELETE /api/items/{id}/dependencies/{dep}
  *   POST   /api/items/{id}/comments              { body }
@@ -49,6 +50,8 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           return json(201, await svc.createItem((body.parentId as string | null) ?? null, body.level as Level, body.fields as ItemPatch & { title: string }));
         case 'PATCH /items/:id':
           return json(200, await svc.updateItem(parts[1], body.fields as ItemPatch, body.expectedVersion as number | undefined));
+        case 'DELETE /items/:id':
+          return json(200, await svc.deleteItem(parts[1], body.expectedVersion as number | undefined));
         case 'POST /items/:id/dependencies':
           return json(200, await svc.addDependency(parts[1], body.dependsOnId as string));
         case 'DELETE /items/:id/dependencies/:id':

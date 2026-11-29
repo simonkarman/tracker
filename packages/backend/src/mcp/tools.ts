@@ -2,7 +2,7 @@ import { FRAMEWORK, buildBrief, guideById, total, type Item, type Level, type Tr
 import { TrackerService, UserError, type ItemPatch } from '../service.ts';
 
 type Json = Record<string, unknown>;
-export interface ToolDef { name: string; title: string; description: string; inputSchema: Json; readOnly: boolean; run: (svc: TrackerService, args: Json) => Promise<string> }
+export interface ToolDef { name: string; title: string; description: string; inputSchema: Json; readOnly: boolean; destructive?: boolean; run: (svc: TrackerService, args: Json) => Promise<string> }
 
 const str = (description: string) => ({ type: 'string', description });
 const obj = (properties: Json, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -170,6 +170,12 @@ export const TOOLS: ToolDef[] = [
     description: 'Remove a dependency between two items.',
     inputSchema: obj({ itemId: str('The item that waits.'), dependsOnId: str('The item it waits on.') }, ['itemId', 'dependsOnId']),
     run: async (s, a) => { const i = await s.removeDependency(reqStr(a, 'itemId'), reqStr(a, 'dependsOnId')); return json({ updated: i.id, dependsOn: i.dependsOn }); },
+  },
+  {
+    name: 'delete_item', title: 'Delete an item', readOnly: false, destructive: true,
+    description: 'Delete an item and everything under it, for good. Only after the owner says yes: tell them the title and how many items go (get_item shows the children). Prefer status "done" for finished work.',
+    inputSchema: obj({ id: str('Item id.'), expectedVersion: { type: 'number', description: 'The version you last read.' } }, ['id']),
+    run: async (s, a) => json(await s.deleteItem(reqStr(a, 'id'), a.expectedVersion as number | undefined)),
   },
   {
     name: 'add_comment', title: 'Add a comment', readOnly: false,

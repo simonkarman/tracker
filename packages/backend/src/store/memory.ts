@@ -26,6 +26,12 @@ export class MemoryStore implements Store {
     if (expectedVersion === undefined ? !!cur : cur?.version !== expectedVersion) throw new VersionConflict(item.id, cur?.version);
     m.set(item.id, structuredClone(item));
   }
+  async deleteItem(trackerId: string, itemId: string, expectedVersion: number | undefined) {
+    const m = this.items.get(trackerId);
+    const cur = m?.get(itemId);
+    if (!cur || (expectedVersion !== undefined && cur.version !== expectedVersion)) throw new VersionConflict(itemId, cur?.version);
+    m!.delete(itemId);
+  }
   async putWeek(trackerId: string, week: WeekCapacity) {
     const m = this.weeks.get(trackerId) ?? new Map<string, WeekCapacity>();
     m.set(week.week, structuredClone(week));

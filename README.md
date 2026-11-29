@@ -14,8 +14,9 @@ The first tracker is **KMR** (the Kimora cube). Live at https://tracker.aws.karm
 | `packages/core` | Data model, the logic that works things out (ready, waiting, forecast, warnings), the session brief, and the framework guides. Used by both the Lambdas and the web app. |
 | `packages/backend` | DynamoDB store, the MCP server (`src/mcp`), the web API (`src/api`), and the seed script. |
 | `packages/web` | The web app (Vite). For now: sign in, Continue and Ready lists. |
-| `infra` | CDK app with two stacks: `tracker-certificate` (us-east-1) and `tracker` (eu-west-1). |
-| `scripts/deploy.sh` | Deploys both stacks and the web app. |
+| `infra` | CDK app with three stacks: `tracker-certificate` (us-east-1), `tracker` (eu-west-1) and `tracker-github` (the GitHub Actions deploy role). |
+| `scripts/deploy.sh` | Deploys `tracker-certificate`, `tracker` and the web app. Used by hand and by GitHub Actions. |
+| `.github/workflows` | `deploy.yml` deploys every push to `main`; `test.yml` checks pull requests. |
 
 ## Architecture
 
@@ -25,6 +26,8 @@ tracker.aws.karman.dev -> CloudFront (tracker-web)
   /api/*    -> HTTP API tracker-http-api -> Lambda tracker-api   (Cognito JWT, user pool tracker-users)
   /mcp      -> HTTP API tracker-http-api -> Lambda tracker-mcp   (harness key: Authorization: Bearer trk_…)
 both Lambdas -> DynamoDB tracker-data (+ index tracker-key-index)
+every night 02:00 UTC: rule tracker-nightly-backup -> Lambda tracker-backup
+  -> s3://tracker-backups-343891447419/tracker-data/<yyyy-mm-dd>.json.gz (kept 365 days)
 ```
 
 - Every AWS resource with a name is called `tracker-*`; construct ids are UpperCamelCase.
@@ -51,6 +54,31 @@ both Lambdas -> DynamoDB tracker-data (+ index tracker-key-index)
    ```sh
    AWS_REGION=eu-west-1 npm run seed
    ```
+
+## Deploy from GitHub Actions
+
+Every push to `main` runs `.github/workflows/deploy.yml`, which assumes the role `tracker-github-deploy`
+through GitHub's OIDC provider (no AWS keys in GitHub). Set it up once, by hand:
+
+```sh
+aws iam list-open-id-connect-providers   # is token.actions.githubusercontent.com already there?
+cd infra
+npx cdk deploy GithubStack                                   # creates the provider and the role
+npx cdk deploy GithubStack -c githubOidcProviderArn=<arn>    # or: reuse the provider that exists
+```
+
+The role can only be assumed from `main` of `simonkarman/tracker`. It deploys through the CDK bootstrap
+roles and may also read stack outputs, upload the web app and invalidate CloudFront.
+
+## Backups
+
+Every night `tracker-backup` writes the whole table as one gzipped JSON file to
+`s3://tracker-backups-343891447419/tracker-data/<date>.json.gz`. To restore one:
+
+```sh
+AWS_REGION=eu-west-1 npm run restore -- 2026-11-29          # dry run: shows what's in it
+AWS_REGION=eu-west-1 npm run restore -- 2026-11-29 --yes    # writes it back into tracker-data
+```
 
 ## Connect the harnesses
 
@@ -81,7 +109,7 @@ curl -s https://tracker.aws.karman.dev/mcp -H "Authorization: Bearer $KEY" -H 'c
 |---|---|
 | Guides | `list_guides`, `read_guide` |
 | Sessions | `start_session`, `end_session`, `get_brief` |
-| Items | `get_item`, `find_items`, `list_ready`, `create_item`, `update_item`, `add_dependency`, `remove_dependency`, `add_comment` |
+| Items | `get_item`, `find_items`, `list_ready`, `create_item`, `update_item`, `delete_item`, `add_dependency`, `remove_dependency`, `add_comment` |
 
 Guides live in `packages/core/src/guides.ts`. They are the same for every tracker; anything
 project-specific goes in the tracker's settings or items.

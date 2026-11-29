@@ -293,7 +293,7 @@ function drawer(id: string) {
   const canStart = v.isUnit(i) && i.level !== 'subtask' && i.status !== 'done';
   const body = editing ? editForm(i) : `
     <div class="facts"><span class="ink">${stIcon(i)}${KIND[k]}</span>${v.estimateOf(i) ? `<span class="est">${estMini(v.estimateOf(i))}</span>` : ''}${h ? `<span>${esc(hName(h.id))}</span>` : ''}${date ? `<span>${date}</span>` : ''}${i.labels.length ? `<span>${esc(i.labels.join(', '))}</span>` : ''}</div>
-    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}</div>
+    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
     ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
     <p style="white-space:pre-line">${esc(i.description) || '<span class="sub">No description yet.</span>'}</p>
@@ -459,7 +459,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-logout],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-adddep],[data-undep],[data-comment],[data-delete],[data-logout],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -506,6 +506,26 @@ function bindEvents() {
       return;
     }
     if ('addharness' in ds) { harnessDialog(); return; }
+    if (ds.delete) {
+      const i = v.get(ds.delete);
+      if (!i) return;
+      let n = 0;
+      const count = (x: Item) => { for (const c of v.children(x.id)) { n++; count(c); } };
+      count(i);
+      const needs = v.dependents(i.id).length;
+      confirmDialog(`Delete “${i.title}”?`,
+        `${n ? `This also deletes the ${n} item${n > 1 ? 's' : ''} under it. ` : ''}${needs ? `${needs} item${needs > 1 ? 's' : ''} that wait on it will stop waiting. ` : ''}This can’t be undone.`,
+        'Delete', async () => {
+          try {
+            await api.call('DELETE', `/items/${encodeURIComponent(i.id)}`, { expectedVersion: i.version });
+            toast(`Deleted ${n + 1} item${n ? 's' : ''}.`);
+          } catch (e) { toast(e instanceof ApiError && e.status === 409 ? 'Changed elsewhere. Reloaded; try again.' : e instanceof Error ? e.message : 'Could not delete.'); }
+          await reload();
+          location.hash = view;
+          render();
+        });
+      return;
+    }
     if (ds.rotate) {
       const id = ds.rotate;
       confirmDialog(`New key for ${hName(id)}?`, 'The old key stops working straight away.', 'Make new key', async () => {

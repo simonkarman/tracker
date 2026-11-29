@@ -2,19 +2,25 @@
   "name": "tracker",
   "private": true,
   "description": "A work tracker that AI harnesses can read and update through MCP.",
-  "workspaces": ["packages/*", "infra"],
+  "workspaces": [
+    "packages/*",
+    "infra"
+  ],
   "scripts": {
     "typecheck": "tsc -p packages/core && tsc -p packages/backend && tsc -p packages/web && tsc -p infra",
     "test": "node --import tsx --test packages/*/test/*.test.ts",
     "build:web": "npm run build -w @tracker/web",
     "synth": "npm run synth -w @tracker/infra",
     "deploy": "./scripts/deploy.sh",
-    "seed": "tsx packages/backend/src/scripts/seed.ts"
+    "seed": "tsx packages/backend/src/scripts/seed.ts",
+    "restore": "tsx packages/backend/src/scripts/restore.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
     "tsx": "4.23.15",
     "typescript": "5.9.3"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  }
 }

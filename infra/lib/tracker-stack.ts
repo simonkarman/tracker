@@ -14,6 +14,8 @@ import { AttributeType, Billing, TableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Effect, ManagedPolicy, PolicyDocument, PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { Architecture, Runtime } from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
+import { Rule, Schedule } from 'aws-cdk-lib/aws-events';
+import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { AaaaRecord, ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
@@ -32,6 +34,7 @@ const root = path.resolve(import.meta.dirname, '../..');
  *     /         -> S3 (the web app)
  *     /api/*    -> HTTP API -> tracker-api Lambda (Cognito JWT checked by API Gateway)
  *     /mcp      -> HTTP API -> tracker-mcp Lambda (harness key checked in the Lambda)
+ *   every night: tracker-backup Lambda -> s3://tracker-backups-<account>/tracker-data/<date>.json.gz
  */
 export class TrackerStack extends Stack {
   constructor(scope: Construct, id: string, props: TrackerStackProps) {
@@ -54,7 +57,7 @@ export class TrackerStack extends Stack {
     });
 
     // ---------- functions ----------
-    const fn = (name: string, entry: string, access: 'read-write') => {
+    const fn = (name: string, entry: string, opts: { statements: PolicyStatement[]; environment?: Record<string, string>; timeout?: Duration; memorySize?: number }) => {
       const logGroup = new LogGroup(this, `${pascal(name)}Logs`, {
         logGroupName: n(`${name}-logs`), retention: RetentionDays.THREE_MONTHS, removalPolicy: RemovalPolicy.DESTROY,
       });
@@ -62,17 +65,7 @@ export class TrackerStack extends Stack {
         roleName: n(`${name}-role`),
         assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
         managedPolicies: [ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole')],
-        inlinePolicies: {
-          [n(`${name}-data`)]: new PolicyDocument({
-            statements: [new PolicyStatement({
-              effect: Effect.ALLOW,
-              actions: access === 'read-write'
-                ? ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query']
-                : ['dynamodb:GetItem', 'dynamodb:Query'],
-              resources: [table.tableArn, `${table.tableArn}/index/*`],
-            })],
-          }),
-        },
+        inlinePolicies: { [n(`${name}-access`)]: new PolicyDocument({ statements: opts.statements }) },
       });
       return new NodejsFunction(this, `${pascal(name)}Function`, {
         functionName: n(name),
@@ -80,19 +73,49 @@ export class TrackerStack extends Stack {
         handler: 'handler',
         runtime: Runtime.NODEJS_22_X,
         architecture: Architecture.ARM_64,
-        memorySize: 512,
-        timeout: Duration.seconds(15),
+        memorySize: opts.memorySize ?? 512,
+        timeout: opts.timeout ?? Duration.seconds(15),
         role,
         logGroup,
         projectRoot: root,
         depsLockFilePath: path.join(root, 'package-lock.json'),
-        environment: { TABLE_NAME: table.tableName, TRACKER_ID: config.trackerId, NODE_OPTIONS: '--enable-source-maps' },
+        environment: { TABLE_NAME: table.tableName, TRACKER_ID: config.trackerId, NODE_OPTIONS: '--enable-source-maps', ...opts.environment },
         bundling: { format: OutputFormat.ESM, target: 'node22', minify: true, sourceMap: true, mainFields: ['module', 'main'],
           banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" },
       });
     };
-    const mcpFn = fn('mcp', 'packages/backend/src/mcp/handler.ts', 'read-write');
-    const apiFn = fn('api', 'packages/backend/src/api/handler.ts', 'read-write');
+    const dataAccess = new PolicyStatement({
+      effect: Effect.ALLOW,
+      actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:Query'],
+      resources: [table.tableArn, `${table.tableArn}/index/*`],
+    });
+    const mcpFn = fn('mcp', 'packages/backend/src/mcp/handler.ts', { statements: [dataAccess] });
+    const apiFn = fn('api', 'packages/backend/src/api/handler.ts', { statements: [dataAccess] });
+
+    // ---------- nightly backup: the whole table as one file in S3 ----------
+    const backups = new Bucket(this, 'BackupBucket', {
+      bucketName: n(`backups-${this.account}`),
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+      lifecycleRules: [{ id: n('backups-expire'), expiration: Duration.days(365) }],
+    });
+    const backupFn = fn('backup', 'packages/backend/src/backup/handler.ts', {
+      timeout: Duration.minutes(2),
+      memorySize: 256,
+      environment: { BACKUP_BUCKET: backups.bucketName },
+      statements: [
+        new PolicyStatement({ effect: Effect.ALLOW, actions: ['dynamodb:Scan'], resources: [table.tableArn] }),
+        new PolicyStatement({ effect: Effect.ALLOW, actions: ['s3:PutObject'], resources: [backups.arnForObjects('tracker-data/*')] }),
+      ],
+    });
+    new Rule(this, 'NightlyBackupRule', {
+      ruleName: n('nightly-backup'),
+      description: 'tracker: back up tracker-data to S3 every night at 02:00 UTC',
+      schedule: Schedule.cron({ minute: '0', hour: '2' }),
+      targets: [new LambdaFunction(backupFn, { retryAttempts: 2 })],
+    });
 
     // ---------- login for the web app ----------
     const userPool = new UserPool(this, 'UserPool', {
@@ -191,6 +214,7 @@ export class TrackerStack extends Stack {
     new CfnOutput(this, 'Url', { value: webUrl });
     new CfnOutput(this, 'McpUrl', { value: `https://${domainName}/mcp` });
     new CfnOutput(this, 'WebBucketName', { value: bucket.bucketName });
+    new CfnOutput(this, 'BackupBucketName', { value: backups.bucketName });
     new CfnOutput(this, 'DistributionId', { value: distribution.distributionId });
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'UserPoolClientId', { value: client.userPoolClientId });

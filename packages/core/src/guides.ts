@@ -129,7 +129,7 @@ Use \`get_item\` for anything else, such as outcomes of other items or comments.
   {
     id: 'fields',
     name: 'Data model fields',
-    description: 'What every field means and who sets it.',
+    description: 'What every field means and who sets it, and how deleting works.',
     body: `# Data model fields
 
 - \`id\`: set by the tracker. Prefix shows the level (e for epic, f for feature, t for task, s for subtask, g for saga).
@@ -147,6 +147,11 @@ Use \`get_item\` for anything else, such as outcomes of other items or comments.
 - \`description\`, \`context\`, \`outcome\`, \`links\`, \`comments\`: see \`where-info-goes\`.
 - \`sessions\`: logged by \`start_session\` and \`end_session\`. Never edit directly.
 - \`version\`: goes up on every write. Pass it as \`expectedVersion\`.
+
+## Deleting
+\`delete_item\` removes an item and everything under it, for good, and drops any dependencies on them.
+Only use it after the owner says yes, and tell them first how many items will go. Finished work is
+marked \`done\`, never deleted.
 `,
   },
   {
