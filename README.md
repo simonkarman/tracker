@@ -67,7 +67,7 @@ npx cdk deploy GithubStack                                   # creates the provi
 npx cdk deploy GithubStack -c githubOidcProviderArn=<arn>    # or: reuse the provider that exists
 ```
 
-The role can only be assumed from `main` of `simonkarman/tracker`. It deploys through the CDK bootstrap
+The role can only be assumed from `main` of `simonkarman/tracker`. GitHub identifies the repo by its immutable ids (`repo:simonkarman@3499833/tracker@1475928121:ref:refs/heads/main`, set in `infra/lib/config.ts`), because repos created after 15 July 2026 use that format. It deploys through the CDK bootstrap
 roles and may also read stack outputs, upload the web app and invalidate CloudFront.
 
 ## Backups

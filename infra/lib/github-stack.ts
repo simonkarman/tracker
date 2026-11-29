@@ -29,7 +29,7 @@ export class GithubStack extends Stack {
       description: 'tracker: GitHub Actions deploys from simonkarman/tracker main',
       maxSessionDuration: Duration.hours(1),
       assumedBy: new WebIdentityPrincipal(providerArn, {
-        StringEquals: { [`${host}:aud`]: 'sts.amazonaws.com', [`${host}:sub`]: `repo:${config.githubRepo}:ref:refs/heads/main` },
+        StringEquals: { [`${host}:aud`]: 'sts.amazonaws.com', [`${host}:sub`]: config.githubSubject },
       }),
       inlinePolicies: {
         [n('github-deploy-access')]: new PolicyDocument({
