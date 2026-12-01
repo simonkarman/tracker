@@ -60,6 +60,14 @@ test('brief has every layer in order', () => {
   assert.match(b, /still waits on Rework Aldous/);
 });
 
+test('brief shows an item\'s actual outcome, apart from its expected outcome', () => {
+  const v = new TrackerView(tracker(items.map((i) => i.id === 't-1'
+    ? { ...i, status: 'in_progress' as const, description: 'Make: graves.', outcome: 'Half the graves placed.' } : i)), '2026-11-28');
+  const b = buildBrief(v, v.get('t-1')!);
+  assert.match(b, /1\. Expected outcome\./);
+  assert.match(b, /## Your task: Rework Aldous[^]*Make: graves\.\nActual outcome so far: Half the graves placed\./);
+});
+
 test('progress counts units of work, or a unit\'s subtasks', () => {
   const extra = [
     item({ id: 's-1', level: 'subtask', title: 'Step one', parentId: 't-1', status: 'done' }),

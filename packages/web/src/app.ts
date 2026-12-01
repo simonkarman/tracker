@@ -398,8 +398,8 @@ function drawer(id: string) {
     <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button><button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
     ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
-    <p style="white-space:pre-line">${esc(i.description) || '<span class="sub">No description yet.</span>'}</p>
-    ${i.outcome ? `<div class="sec"><h3>Outcome</h3><p style="margin:0;white-space:pre-line">${esc(i.outcome)}</p></div>` : ''}
+    <div class="sec"><h3>Expected outcome</h3><p style="margin:0;white-space:pre-line">${esc(i.description) || '<span class="sub">Not written yet.</span>'}</p></div>
+    ${i.outcome ? `<div class="sec"><h3>Actual outcome</h3><p style="margin:0;white-space:pre-line">${esc(i.outcome)}</p></div>` : ''}
     <div class="sec"><div class="sech"><h3>Waits on</h3><button class="btn sm" data-deps="${esc(i.id)}">${IC.in}${i.dependsOn.length ? 'Change' : 'Add'}</button></div>
       ${b.length ? `<ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>` : '<p class="sub" style="margin:0">Nothing. Ready as soon as it is next.</p>'}</div>
     ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
@@ -434,9 +434,9 @@ function editForm(i: Item) {
     ${i.level !== 'subtask' ? `<div class="row2">${tracker.sessionTypes.map((t) => `<label>Estimate: ${esc(t.name.toLowerCase())}<input name="est-${esc(t.id)}" type="number" min="0" value="${i.estimate?.[t.id] ?? ''}"></label>`).join('')}</div>
     <div class="row2"><label>Planned start<input name="pstart" type="date" value="${esc(i.planned.start ?? '')}"${i.level === 'epic' ? ' required' : ''}></label><label>Planned end<input name="pend" type="date" value="${esc(i.planned.end ?? '')}"></label></div>
     <div class="row2"><label>Actual start<input name="astart" type="date" value="${esc(i.actual.start ?? '')}"></label><label>Actual end<input name="aend" type="date" value="${esc(i.actual.end ?? '')}"></label></div>` : ''}
-    <label>Description (Make / Why / Where)<textarea name="description">${esc(i.description)}</textarea></label>
+    <label>Expected outcome (Make / Why / Where)<textarea name="description">${esc(i.description)}</textarea></label>
     ${i.level !== 'subtask' ? `<label>Context for everything below<textarea name="context">${esc(i.context ?? '')}</textarea></label>` : ''}
-    <label>Outcome<textarea name="outcome">${esc(i.outcome ?? '')}</textarea></label>
+    <label>Actual outcome (written when it's done)<textarea name="outcome">${esc(i.outcome ?? '')}</textarea></label>
     <label>Labels (comma separated)<input name="labels" value="${esc(i.labels.join(', '))}"></label>
     ${NEXT_LEVEL[i.level] && i.status !== 'done' ? `<label class="check"><input type="checkbox" name="moreToCome"${i.moreToCome ? ' checked' : ''}>More ${esc(NEXT_LEVEL[i.level]!)}s to come later</label>` : ''}
     <div class="acts2"><button class="go primary" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div>
@@ -560,7 +560,7 @@ function statusDialog(id: string, pickDone = false) {
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(i.title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <div class="stopts" role="group" aria-label="Status">${opt('todo', v.isReady(i) ? 'ready' : 'wait')}${opt('in_progress', 'doing')}${opt('done', 'done')}</div>
     ${askOutcome ? `<form class="form" id="doneform">
-      <label>Outcome<textarea name="outcome" rows="4" placeholder="Where the work lives, or a short note on what came out of it.">${esc(i.outcome ?? '')}</textarea></label>
+      <label>Actual outcome<textarea name="outcome" rows="4" placeholder="Where the work lives, or a short note on what came out of it.">${esc(i.outcome ?? '')}</textarea></label>
       <div class="acts2"><button class="go primary" type="submit">${IC.done}Mark done</button></div>
     </form>` : ''}`;
   $('dlg').classList.add('on');

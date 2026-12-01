@@ -44,8 +44,8 @@ A session works on exactly one item, usually a task. The owner starts it and gui
 
 1. **Start.** \`start_session(itemId, sessionType)\` marks the item in progress, logs the session and
    returns the brief. If the owner opened the chat with a start prompt, call it first.
-2. **Outcome.** Check that the description says exactly what should exist when the item is done, and
-   where it goes. If not, ask. Save the agreed wording:
+2. **Expected outcome.** The description is the expected outcome. Check that it says exactly what should
+   exist when the item is done, and where it goes. If not, ask. Save the agreed wording:
    \`update_item("t-abc123", { description: "Make: …\\nWhy: …\\nWhere: …" })\`
 3. **Steps.** If the item has subtasks, go through them with the owner and confirm or change them.
    If it has none, agree the steps first and add each one:
@@ -63,14 +63,14 @@ Rules for every write:
   {
     id: 'start-session',
     name: 'Start a session',
-    description: 'Agree the outcome and the steps with the owner before any work.',
+    description: 'Agree the expected outcome and the steps with the owner before any work.',
     body: `# Start a session
 
 Before doing any work:
 
 1. Read the brief. It tells you the project, how the owner works, the harness, the session type,
    the parents' goals, what the tasks next to this one produced, and what to read first.
-2. **Agree the outcome.** A good description has three parts:
+2. **Agree the expected outcome.** It lives in the description, which has three parts:
    - Make: what should exist when this is done.
    - Why: what it is for.
    - Where: where the result goes (a doc, a folder, a card).
@@ -92,13 +92,16 @@ may put open questions together in one numbered list.
 | Field | Holds | Example |
 |---|---|---|
 | \`title\` | Two or three words, shown in every overview | "Rework Aldous" |
-| \`description\` | What should happen: Make / Why / Where | "Make: Aldous's graves placed without enchantments. Why: he has no enchantment slot. Where: his section in the Story Elements doc." |
+| \`description\` | The expected outcome: what should happen. Make / Why / Where | "Make: Aldous's graves placed without enchantments. Why: he has no enchantment slot. Where: his section in the Story Elements doc." |
 | \`context\` | Instructions for everything below this item, like a system prompt. Keep it to rules that stay true. | "Rarity means how often something happens in the world." |
 | \`harnessSettings[h].context\` | The same, but only for one harness | "Use the Claude Docs tools for KMR docs." |
-| \`outcome\` | What actually happened, written at the end. Usually a link, sometimes a short note. | "Section added to Story Elements; two slots left open on purpose." |
+| \`outcome\` | The actual outcome: what actually happened, written at the end. Usually a link, sometimes a short note. | "Section added to Story Elements; two slots left open on purpose." |
 | \`links\` | Where the work lives. Never copy the work into the tracker. | Story Elements doc, art folder, a card |
 | \`comments\` | Discussion and open questions that are not instructions | "Maybe one pillar per session is too small." |
 | \`labels\` | Plain tags, e.g. a community | "Aldous" |
+
+The expected outcome always goes in \`description\`, never in \`outcome\`. If you find an expected outcome
+in \`outcome\` on an item that isn't done, ask the owner whether to move it to the description.
 
 Lessons learned in a session go into the **parent's context** (if they apply to similar tasks) or into
 the **descriptions of the sibling tasks** (if they apply to specific ones). Ask the owner first.
@@ -120,7 +123,8 @@ The brief is built fresh for every session, in this order:
 6. Parents, top down: each parent's description and context. Under the direct parent, every sibling with
    its status, and the outcome of each done sibling.
 7. Read first: the links of every parent and of the item itself.
-8. The item: title, status, earlier sessions, description, context, subtasks.
+8. The item: title, status, earlier sessions, description (the expected outcome), context, the actual
+   outcome so far if any, subtasks.
 
 Context adds up from top to bottom. A destination is taken from the nearest level that sets one.
 Use \`get_item\` for anything else, such as outcomes of other items or comments.
@@ -186,12 +190,12 @@ Always agree the item with the owner first, then call
   {
     id: 'finish-session',
     name: 'Finish a session',
-    description: 'Outcome, new items, lessons, next session. Read when the owner asks to finish.',
+    description: 'Actual outcome, new items, lessons, next session. Read when the owner asks to finish.',
     body: `# Finish a session
 
 Only when the owner says to finish. Go through these one by one and wait for the owner's go on each write:
 
-1. **Outcome.** Propose what the outcome should say: usually a link to where the work lives, sometimes a
+1. **Actual outcome.** Propose what the outcome should say, compared with the expected outcome in the description: usually a link to where the work lives, sometimes a
    short note. Then \`update_item(itemId, { outcome, links })\`.
 2. **New work.** Ask whether this session created new tasks, features, epics or dependencies. Add them with
    \`create_item\` and \`add_dependency\`.

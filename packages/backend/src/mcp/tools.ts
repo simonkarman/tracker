@@ -9,7 +9,7 @@ const obj = (properties: Json, required: string[] = []) => ({ type: 'object', pr
 
 const fieldsSchema = {
   type: 'object',
-  description: 'Fields to set. Any of: title, description, context, outcome, status (todo | in_progress | done), labels, estimate ({ "<sessionType>": n }), planned ({ start, end }), sessionType, harness, harnessSettings, childOrder (ordered | unordered), moreToCome (true when more children are expected later), links ([{ label, url, kind }]), color, parentId, position, actual ({ start, end }: only when logging past work).',
+  description: 'Fields to set. Any of: title, description (the expected outcome: Make / Why / Where), context, outcome (the actual outcome, written when finishing), status (todo | in_progress | done), labels, estimate ({ "<sessionType>": n }), planned ({ start, end }), sessionType, harness, harnessSettings, childOrder (ordered | unordered), moreToCome (true when more children are expected later), links ([{ label, url, kind }]), color, parentId, position, actual ({ start, end }: only when logging past work).',
   additionalProperties: true,
 };
 
