@@ -196,7 +196,7 @@ function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } |
   const num = p && p.childOrder === 'ordered' && i.level !== 'subtask' ? v.work(p.id).indexOf(i) + 1 : null;
   const nd = i.dependsOn.length, nn = v.dependents(i.id).length;
   const openD = i.dependsOn.some((x) => v.get(x) && v.get(x)!.status !== 'done');
-  const cls = ['tr', i.level, i.status === 'done' ? 'done' : '', rel?.dep.has(i.id) ? 'isdep' : '', rel?.need.has(i.id) ? 'isneed' : '', focusId === i.id ? 'focus' : '', context ? 'ctxrow' : '', flashId === i.id ? 'flash' : ''].join(' ');
+  const cls = ['tr', i.level, drawerId === i.id ? 'sel' : '', i.status === 'done' ? 'done' : '', rel?.dep.has(i.id) ? 'isdep' : '', rel?.need.has(i.id) ? 'isneed' : '', focusId === i.id ? 'focus' : '', context ? 'ctxrow' : '', flashId === i.id ? 'flash' : ''].join(' ');
   const nx = NEXT_LEVEL[i.level], ex = q ? true : open.has(i.id);
   const pg = has && !ex && i.status !== 'done' ? v.progress(i) : undefined;
   const pct = pg && pg.done > 0 && pg.done < pg.total ? Math.min(99, Math.max(1, Math.round((pg.done / pg.total) * 100))) : null;
@@ -610,7 +610,7 @@ function drawer(id: string) {
     <div class="sec"><div class="sech"><h3>Waits on</h3><button class="btn sm" data-deps="${esc(i.id)}">${IC.in}${i.dependsOn.length ? 'Change' : 'Add'}</button></div>
       ${b.length ? `<ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>` : '<p class="sub" style="margin:0">Nothing. Ready as soon as it is next.</p>'}</div>
     ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
-    ${st.length || i.moreToCome ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}${i.moreToCome && i.level === 'task' ? `<li class="moreli"><span class="st more">${IC.more}</span>More subtasks to come</li>` : ''}</ul></div>` : ''}
+    ${st.length || (i.moreToCome && i.level === 'task') ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}${i.moreToCome && i.level === 'task' ? `<li class="moreli"><span class="st more">${IC.more}</span>More subtasks to come</li>` : ''}</ul></div>` : ''}
     ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
     ${i.sessions.length ? `<div class="sec"><h3>Sessions</h3><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
     <div class="sec"><h3>Comments</h3>
@@ -630,7 +630,25 @@ function drawer(id: string) {
       ${inline === 'title' ? inlineEditor(i, 'title') : `<h2><button class="inl ttl" data-inl="title" aria-label="Edit title">${esc(i.title)}<span class="pen">${IC.edit}</span></button></h2>`}</div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
     <div class="db">${body}</div>`;
   document.body.classList.add('open');
+  followOnBoard(id);
   if (inline) queueMicrotask(() => { const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>('#inlform input:not([type=date]),#inlform textarea,#inlform input'); el?.focus(); if (el && 'select' in el && el.tagName === 'INPUT') el.select(); });
+}
+/**
+ * On the board the item panel sits beside the tree (on wide screens): the open item is
+ * highlighted, and the tree unfolds to it when you go to another item from the panel.
+ */
+function followOnBoard(id: string) {
+  document.body.classList.toggle('split', view === 'board');
+  if (view !== 'board' || !document.getElementById('tree') || boardQuery) return;
+  const i = v.get(id);
+  if (!i) return;
+  for (const a of v.ancestors(i)) open.add(a.id);
+  $('tree').innerHTML = treeHtml();
+  document.getElementById(`row-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+/** The header's height, so the panel beside the board starts under it. */
+function measureHeader() {
+  document.documentElement.style.setProperty('--hh', `${document.querySelector('header')!.getBoundingClientRect().height}px`);
 }
 async function saveFields(id: string, fields: Record<string, unknown>, msg?: string) {
   const i = v.get(id);
@@ -959,6 +977,7 @@ function render() {
   $('main').innerHTML = fns[view]();
   for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#stabs button,#menu button[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
   settingsNav();
+  measureHeader();
   if (view === 'timeline') drawTimeline();
   if (view === 'board' && flashId) {
     const id = flashId;
@@ -973,7 +992,7 @@ function route() {
     drawer(h.slice(5));
     return;
   }
-  document.body.classList.remove('open');
+  document.body.classList.remove('open', 'split');
   drawerId = null;
   inline = null;
   if (h === 'model') { location.replace('#guides'); return; }
@@ -1379,5 +1398,5 @@ function bindEvents() {
   });
   window.addEventListener('hashchange', () => { if (tracker) route(); });
   let rz: number | undefined;
-  window.addEventListener('resize', () => { clearTimeout(rz); rz = window.setTimeout(() => { if (view === 'timeline') drawTimeline(); }, 150); });
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = window.setTimeout(() => { measureHeader(); if (view === 'timeline') drawTimeline(); }, 150); });
 }

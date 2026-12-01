@@ -498,3 +498,15 @@ body.insettings header{background:var(--soft)}
 .filepick{position:relative;cursor:pointer}
 .filepick input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .del .head .btn.sm,.del .head .go.sm{flex:none}
+
+/* ---------- board with the item panel beside it ---------- */
+header{position:sticky;top:0;z-index:8;background:var(--bg)}
+body.insettings header{background:var(--soft)}
+.tr.sel{background:color-mix(in srgb,var(--green) 9%,var(--bg));box-shadow:inset 3px 0 var(--green)}
+.tr.sel .tn{font-weight:600}
+@media(min-width:1000px){
+  body.open.split .scrim{display:none}
+  body.open.split .drawer{top:var(--hh,0px);width:min(520px,42vw);transition:none;z-index:7}
+  body.open.split main{max-width:none;margin:0;padding-right:calc(min(520px,42vw) + max(2vw,16px))}
+  body.open.split .hw{max-width:none;margin:0}
+}
