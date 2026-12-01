@@ -203,3 +203,43 @@ test('web api: invites people by email', async () => {
   assert.equal((await api(event('POST', `/api/users/${encodeURIComponent('lisa@example.com')}/resend`, undefined, undefined))).statusCode, 200);
   assert.equal((await api(event('POST', `/api/users/${encodeURIComponent('simon@example.com')}/resend`, undefined, undefined))).statusCode, 400);
 });
+
+test('web api: harnesses get an id from their name and owner, and can be edited', async () => {
+  const store = await setup();
+  const api = apiHandler(() => store, 'kmr');
+  const post = async (b: unknown) => api(event('POST', '/api/harnesses', b, undefined));
+  const launch = { kind: 'url', template: 'https://claude.ai/new?q={prompt}' };
+  const a = JSON.parse((await post({ name: 'Claude', launch, preset: 'claude', owner: 'Lisa@Example.com' })).body!);
+  assert.equal(a.harness.id, 'claude-lisa');
+  assert.equal(a.harness.owner, 'lisa@example.com');
+  assert.match(a.key, /^trk_/);
+  assert.equal((await post({ name: 'Claude', launch: { kind: 'url', template: 'javascript://x{prompt}' } })).statusCode, 400);
+  assert.equal((await post({ name: 'Claude', launch: { kind: 'command', template: 'claude' } })).statusCode, 400);
+  const b = JSON.parse((await post({ name: 'Claude', launch, owner: 'lisa@example.com' })).body!);
+  assert.equal(b.harness.id, 'claude-lisa-2');
+  const put = await api(event('PUT', '/api/harnesses/claude-lisa-2', { name: 'Claude Desktop', owner: '' }, undefined));
+  assert.equal(put.statusCode, 200);
+  const h = JSON.parse(put.body!);
+  assert.equal(h.name, 'Claude Desktop');
+  assert.equal(h.owner, undefined);
+  assert.equal(h.keyHash, undefined);
+});
+
+test('planning chats and defaults for new items', async () => {
+  const store = await setup();
+  const h = mcpHandler(() => store);
+  const epic = JSON.parse((await call(h, 'create_item', { parentId: null, level: 'epic', fields: { title: 'Art' } })).text);
+  const feat = JSON.parse((await call(h, 'create_item', { parentId: epic.created, level: 'feature', fields: { title: 'Mood' } })).text);
+  const task = JSON.parse((await call(h, 'create_item', { parentId: feat.created, level: 'task', fields: { title: 'Board' } })).text);
+  const get = async (id: string) => JSON.parse((await call(h, 'get_item', { id })).text);
+  assert.equal((await get(epic.created)).moreToCome, true);
+  assert.equal((await get(feat.created)).moreToCome, true);
+  assert.equal((await get(task.created)).moreToCome, undefined);
+  assert.match((await get(epic.created)).color, /^#[0-9a-f]{6}$/);
+  const brief = (await call(h, 'start_session', { itemId: feat.created, sessionType: 'desk' })).text;
+  assert.match(brief, /planning chat/);
+  assert.match(brief, /Board \(t-/);
+  const f = await get(feat.created);
+  assert.equal(f.status, 'todo');
+  assert.equal(f.sessions[0].kind, 'plan');
+});

@@ -1,5 +1,5 @@
 import {
-  NEXT_LEVEL, TrackerView, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
+  NEXT_LEVEL, TrackerView, isPlanLevel, moreToComeDefault, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
   type Author, type DeletedEntry, type Item, type Level,
 } from '@tracker/core';
 import { VersionConflict, type Store } from './store/store.ts';
@@ -55,8 +55,10 @@ export class TrackerService {
       childOrder: 'unordered', status: 'todo', dependsOn: [], labels: [], planned: {}, actual: {}, description: '',
       links: [], sessions: [], comments: [], updatedAt: '', updatedBy: this.author, version: 1,
     };
-    applyPatch(item, { ...fields, parentId, position: fields.position ?? item.position }, this.today);
+    const moreToCome = fields.moreToCome ?? ((moreToComeDefault(level) && fields.status !== 'done') || undefined);
+    applyPatch(item, { ...fields, moreToCome, parentId, position: fields.position ?? item.position }, this.today);
     if ((level === 'epic' || level === 'saga') && !item.planned.start) item.planned = { ...item.planned, start: this.today };
+    if (!parentId && !item.color) item.color = v.nextColor();
     return this.save(item, undefined);
   }
 
@@ -179,13 +181,16 @@ export class TrackerService {
     const link = url ? checkLink(url) : undefined;
     const v = await this.view();
     const cur = this.must(v, id);
-    if (cur.status === 'done') throw new UserError(`${cur.title} is already done. Set it back to todo first if there is more to do.`);
+    const plan = isPlanLevel(cur.level);
+    if (cur.status === 'done' && !plan) throw new UserError(`${cur.title} is already done. Set it back to todo first if there is more to do.`);
+    if (cur.level === 'subtask') throw new UserError('A subtask is a step inside its task\'s session. Start a session on the task instead.');
     const type = sessionType ?? cur.sessionType ?? v.tracker.sessionTypes[0]?.id;
     if (!type || !v.tracker.sessionTypes.some((t) => t.id === type)) throw new UserError(`Unknown session type ${sessionType}.`);
     const next = structuredClone(cur);
     const sid = makeSessionId(id, cur.sessions.length + 1);
-    next.sessions.push({ id: sid, harness: this.author, type, startedAt: nowIso(), ...(link ? { url: link } : {}) });
-    if (next.status === 'todo') { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
+    next.sessions.push({ id: sid, harness: this.author, type, startedAt: nowIso(), ...(link ? { url: link } : {}), ...(plan ? { kind: 'plan' as const } : {}) });
+    // A planning chat leaves the status alone; working on a task puts it in progress.
+    if (!plan && next.status === 'todo') { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
     next.version = cur.version + 1;
     await this.save(next, cur.version);
     return { item: next, sessionId: sid, view: await this.view() };

@@ -37,6 +37,16 @@ export class TrackerView {
     return out; // nearest parent first
   }
   root(i: Item): Item { const a = this.ancestors(i); return a.length ? a[a.length - 1] : i; }
+  /** The colour of an item: its root's own colour, or one from the palette by the root's place. */
+  colorOf(i: Item): string {
+    const r = this.root(i);
+    return r.color ?? EPIC_COLORS[Math.max(0, this.children(null).indexOf(r)) % EPIC_COLORS.length];
+  }
+  /** A colour for a new root item: the first palette colour no other root uses yet. */
+  nextColor(): string {
+    const used = new Set(this.children(null).map((r) => this.colorOf(r).toLowerCase()));
+    return EPIC_COLORS.find((c) => !used.has(c)) ?? EPIC_COLORS[this.children(null).length % EPIC_COLORS.length];
+  }
   /** A unit of work: no children apart from subtasks. Forecasts are built from units. */
   isUnit(i: Item): boolean { return i.level !== 'subtask' && this.work(i.id).length === 0; }
   /**
@@ -218,6 +228,15 @@ export class TrackerView {
     return this.tracker.sessionTypes.find((t) => t.id === id) ?? this.tracker.sessionTypes[0];
   }
 }
+
+/** Colours for epics and sagas in the timeline. */
+export const EPIC_COLORS = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
+
+/** Whether a new item expects more children by default: yes above tasks, no for tasks, never for subtasks. */
+export const moreToComeDefault = (level: Item['level']): boolean => level === 'saga' || level === 'epic' || level === 'feature';
+
+/** A planning chat is about what goes under an item; work happens in tasks. */
+export const isPlanLevel = (level: Item['level']): boolean => level === 'saga' || level === 'epic' || level === 'feature';
 
 export function addInto(target: Sessions, add: Sessions): Sessions {
   for (const k of Object.keys(add)) target[k] = (target[k] ?? 0) + (add[k] ?? 0);

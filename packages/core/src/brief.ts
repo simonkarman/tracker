@@ -1,5 +1,5 @@
 import type { Item } from './model.ts';
-import type { TrackerView } from './derive.ts';
+import { isPlanLevel, type TrackerView } from './derive.ts';
 import { FRAMEWORK } from './guides.ts';
 import { NEXT_LEVEL } from './ids.ts';
 
@@ -31,11 +31,14 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   const anc = v.ancestors(item).reverse();
   const parent = item.parentId ? v.get(item.parentId) : undefined;
   const subs = v.subtasks(item.id);
+  const plan = isPlanLevel(item.level);
+  const next = NEXT_LEVEL[item.level] ?? 'item';
   const L: string[] = [];
 
   L.push(`# ${t.name}`);
-  L.push(`You're in ${opts.sessionId ? `session ${opts.sessionId}` : 'a session'} on ${item.level} ${item.id} from ${t.name}.` +
+  L.push(`You're in ${opts.sessionId ? `${plan ? 'planning ' : ''}session ${opts.sessionId}` : `a ${plan ? 'planning ' : ''}session`} on ${item.level} ${item.id} from ${t.name}.` +
     (ty ? ` This is a ${ty.name.toLowerCase()} session of about ${ty.minutes} minutes.` : '') + ' The owner started it and guides it.');
+  if (plan) L.push(`This is a planning chat: you and the owner work out what goes under this ${item.level}. You don't do the work itself; that happens in each task's own session.`);
   const session = opts.sessionId ? item.sessions.find((x) => x.id === opts.sessionId) : undefined;
   if (session && !session.url) {
     L.push(`If you know the link to this chat, save it with link_session("${session.id}", url) so the owner can jump back to it.`);
@@ -44,7 +47,13 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   L.push('', '## Guides', 'Guides work like skills. Read one with read_guide(id) when you need it:');
   for (const g of FRAMEWORK.guides) L.push(`- ${g.id}: ${g.description}`);
 
-  L.push('', '## Session workflow',
+  if (plan) L.push('', '## Planning workflow',
+    '1. Ask the owner what they want to look at first, and follow their lead.',
+    `2. Work out together the ${next}s under this ${item.level}: title, expected outcome (Make / Why / Where), order, dependencies and estimates, and whether more is still to come.`,
+    `3. Write each change after the owner's go: create_item, update_item, add_dependency. read_guide("plan-session") has examples.`,
+    '4. Finish, only when the owner asks: read_guide("plan-session") and follow its last part.',
+    'Before every write, tell the owner exactly what you will write and wait for their go.');
+  else L.push('', '## Session workflow',
     `1. Expected outcome. The description is the expected outcome. If it doesn't say exactly what to make and where it goes, ask the owner. Save the answer with update_item("${item.id}", { description }).`,
     subs.length
       ? `2. Steps. Go through the subtasks with the owner and confirm or change them (update_item, or create_item("${item.id}", "subtask", { title })).`
@@ -85,7 +94,18 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   if (item.context) L.push(item.context);
   if (item.outcome) L.push(`Actual outcome${item.status === 'done' ? '' : ' so far'}: ${item.outcome}`);
   if (subs.length) { L.push('Subtasks:'); subs.forEach((s, n) => L.push(`${n + 1}. ${s.title} (${s.id}, ${v.statusWord(s)})`)); }
-  if (item.moreToCome) L.push(`More ${NEXT_LEVEL[item.level] ?? 'item'}s are expected here later that aren't written down yet.`);
+  if (plan) {
+    const kids = v.children(item.id);
+    L.push(kids.length ? `Under this ${item.level}${item.childOrder === 'ordered' ? ' (in order)' : ''}:` : `Nothing under this ${item.level} yet.`);
+    for (const c of kids) {
+      L.push(`- ${c.title} (${c.id}, ${c.level}, ${v.statusWord(c)})${c.dependsOn.length ? `, waits on ${c.dependsOn.map((d) => v.get(d)?.title ?? d).join(', ')}` : ''}`);
+      for (const g of v.work(c.id)) L.push(`  - ${g.title} (${g.id}, ${v.statusWord(g)})`);
+      if (c.moreToCome) L.push(`  - … more ${NEXT_LEVEL[c.level] ?? 'item'}s to come`);
+    }
+  }
+  if (item.moreToCome) L.push(`More ${next}s are expected here later that aren't written down yet.`);
+  const needed = v.dependents(item.id);
+  if (needed.length) L.push('Needed by: ' + needed.map((d) => `${d.title} (${d.id})`).join(', ') + '.');
   const waits = v.blockers(item);
   if (waits.length) L.push('Note: this item still waits on ' + waits.map((b) => `${v.get(b.id)?.title} (${b.id}, ${b.reason})`).join(', ') + '.');
 

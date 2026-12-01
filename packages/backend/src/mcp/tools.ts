@@ -9,7 +9,7 @@ const obj = (properties: Json, required: string[] = []) => ({ type: 'object', pr
 
 const fieldsSchema = {
   type: 'object',
-  description: 'Fields to set. Any of: title, description (the expected outcome: Make / Why / Where), context, outcome (the actual outcome, written when finishing), status (todo | in_progress | done), labels, estimate ({ "<sessionType>": n }), planned ({ start, end }), sessionType, harness, harnessSettings, childOrder (ordered | unordered), moreToCome (true when more children are expected later), links ([{ label, url, kind }]), color, parentId, position, actual ({ start, end }: only when logging past work).',
+  description: 'Fields to set. Any of: title, description (the expected outcome: Make / Why / Where), context, outcome (the actual outcome, written when finishing), status (todo | in_progress | done), labels, estimate ({ "<sessionType>": n }), planned ({ start, end }), sessionType, harness, harnessSettings, childOrder (ordered | unordered), moreToCome (true when more children are expected later; new sagas, epics and features default to true, tasks to false), links ([{ label, url, kind }]), color, parentId, position, actual ({ start, end }: only when logging past work).',
   additionalProperties: true,
 };
 
@@ -69,7 +69,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'start_session', title: 'Start a session', readOnly: false,
-    description: 'Start working on one item: marks it in progress, logs the session, and returns the session brief with all context. Call this first when the owner starts a session.',
+    description: 'Start a session on one item and get the session brief with all context. On a task it marks the task in progress. On a saga, epic or feature it starts a planning chat about what goes under it, and leaves the status alone. Call this first when the owner starts a session.',
     inputSchema: obj({
       itemId: str('The item to work on.'),
       sessionType: str('Kind of session, e.g. "car" or "desk". Defaults to the item\'s own.'),

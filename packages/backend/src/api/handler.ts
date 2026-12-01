@@ -22,7 +22,8 @@ import { CognitoPeople, checkEmail, type People } from './users.ts';
  *   POST   /api/items/{id}/comments              { body }
  *   PUT    /api/settings                         tracker settings
  *   PUT    /api/weeks/{yyyy-mm-dd}               { sessions, note }
- *   POST   /api/harnesses                        { id, name, launch, context?, destination? } -> key, shown once
+ *   POST   /api/harnesses                        { name, launch, owner?, preset?, context?, destination?, id? } -> key, shown once
+ *   PUT    /api/harnesses/{id}                   { name?, launch?, owner?, context?, destination? }
  *   POST   /api/harnesses/{id}/rotate            -> new key, shown once
  *   POST   /api/harnesses/{id}/revoke
  *   PUT    /api/sessions/{sessionId}/link        { url } -> sets or clears the link to the session's chat
@@ -32,6 +33,26 @@ import { CognitoPeople, checkEmail, type People } from './users.ts';
  */
 type Res = APIGatewayProxyStructuredResultV2;
 const json = (statusCode: number, body: unknown): Res => ({ statusCode, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/** The harness fields a person may set. */
+function harnessFields(body: Record<string, unknown>): Partial<Harness> {
+  const out: Partial<Harness> = {};
+  const str = (k: string) => (typeof body[k] === 'string' ? (body[k] as string).trim() : undefined);
+  if (str('name') !== undefined) out.name = str('name');
+  for (const k of ['context', 'destination', 'preset'] as const) if (k in body) out[k] = str(k) || undefined;
+  if ('owner' in body) out.owner = str('owner') ? checkEmail(str('owner')) : undefined;
+  if (body.launch !== undefined) {
+    const l = body.launch as Harness['launch'];
+    if (!l || (l.kind !== 'url' && l.kind !== 'command') || typeof l.template !== 'string' || !l.template.includes('{prompt}')) {
+      throw new UserError('Start needs a link or a command with {prompt} in it.');
+    }
+    if (l.kind === 'url' && (!/^[a-z][a-z0-9+.-]*:\/\//i.test(l.template) || /^(javascript|data|vbscript|file):/i.test(l.template))) throw new UserError('A start link must begin with https:// or an app link like claude://.');
+    out.launch = { kind: l.kind, template: l.template.trim() };
+  }
+  return out;
+}
 
 let defaultStore: Store | undefined;
 let defaultPeople: People | undefined;
@@ -88,13 +109,32 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           return json(200, week);
         }
         case 'POST /harnesses': {
-          const h = body as Partial<Harness>;
-          if (!h.id || !/^[a-z0-9-]+$/.test(h.id) || !h.name || !h.launch) throw new UserError('A harness needs id (kebab-case), name and launch.');
-          if ((await store.listHarnesses(trackerId)).some((x) => x.id === h.id)) throw new UserError(`Harness ${h.id} already exists.`);
+          const h = harnessFields(body);
+          if (!h.name || !h.launch) throw new UserError('A harness needs a name and a way to start it.');
+          const taken = new Set((await store.listHarnesses(trackerId)).map((x) => x.id));
+          let id = body.id as string | undefined;
+          if (id !== undefined) {
+            if (!/^[a-z0-9-]+$/.test(id)) throw new UserError('A harness id is kebab-case.');
+            if (taken.has(id)) throw new UserError(`Harness ${id} already exists.`);
+          } else {
+            const base = slug(h.name) || 'harness';
+            const withOwner = h.owner ? `${base}-${slug(h.owner.split('@')[0])}` : base;
+            id = [base, withOwner].find((x) => !taken.has(x)) ?? withOwner;
+            for (let n = 2; taken.has(id); n++) id = `${withOwner}-${n}`;
+          }
           const k = newKey();
-          const rec = { ...(h as Harness), trackerId, keyHash: k.keyHash, keyHint: k.keyHint, createdAt: new Date().toISOString().slice(0, 10) };
+          const rec = { ...h, id, name: h.name, launch: h.launch, trackerId, keyHash: k.keyHash, keyHint: k.keyHint, createdAt: new Date().toISOString().slice(0, 10) };
           await store.putHarness(rec);
           return json(201, { harness: publicHarness(rec), key: k.key });
+        }
+        case 'PUT /harnesses/:id': {
+          const cur = (await store.listHarnesses(trackerId)).find((x) => x.id === parts[1]);
+          if (!cur) throw new NotFound(`No harness ${parts[1]}.`);
+          const next = { ...cur, ...harnessFields(body) };
+          if (!next.name) throw new UserError('A harness needs a name.');
+          for (const k of ['owner', 'context', 'destination', 'preset'] as const) if (!next[k]) delete next[k];
+          await store.putHarness(next);
+          return json(200, publicHarness(next));
         }
         case 'POST /harnesses/:id/rotate':
         case 'POST /harnesses/:id/revoke': {

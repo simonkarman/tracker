@@ -49,6 +49,7 @@ export interface Session {
   harness: HarnessId;
   type: SessionTypeId;
   url?: string;              // link to the AI chat
+  kind?: 'plan';             // a planning chat on a saga, epic or feature; absent: working on the item
   startedAt: IsoDateTime;
   endedAt?: IsoDateTime;
 }
@@ -142,6 +143,8 @@ export interface Harness {
   launch: Launch;
   context?: string;          // default instructions for every session in this harness
   destination?: string;      // where new sessions open by default: a Claude project, a folder, a repo
+  owner?: string;            // email of the person whose harness this is; absent: anyone's
+  preset?: string;           // which ready-made harness it started from: claude, claude-code, codex; absent: custom
 }
 
 /**

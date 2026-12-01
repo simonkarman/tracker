@@ -1,5 +1,5 @@
 import {
-  FRAMEWORK, NEXT_LEVEL, TrackerView, addDays, buildBrief, maxDate, minDate, todayIso, toDate,
+  FRAMEWORK, NEXT_LEVEL, TrackerView, isPlanLevel, addDays, buildBrief, maxDate, minDate, todayIso, toDate,
   type DeletedEntry, type Harness, type Item, type Level, type Sessions, type Tracker,
 } from '@tracker/core';
 import { marked } from 'marked';
@@ -11,7 +11,6 @@ import { IC } from './icons.ts';
 type View = 'ready' | 'board' | 'timeline' | 'access' | 'guides' | 'deleted';
 type Person = { email: string; status: 'invited' | 'active' | 'other'; createdAt?: string };
 const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'guides', 'deleted'];
-const PALETTE = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
 const KIND = { done: 'Done', doing: 'In progress', ready: 'Ready', wait: 'Waiting' } as const;
 const STATUS = { todo: 'To do', in_progress: 'In progress', done: 'Done' } as const;
 type Kind = keyof typeof KIND;
@@ -28,7 +27,7 @@ let focusId: string | null = null;
 let showSettings = false;
 let drawerId: string | null = null;
 let editing = false;
-let start: { id: string; type: string } | null = null;
+let start: { id: string; type: string; harness?: string } | null = null;
 let briefOpen = false;
 let editNext: string | null = null;
 const open = new Set<string>();
@@ -95,13 +94,13 @@ const typeIcon = (id: string) => IC[tracker.sessionTypes.find((t) => t.id === id
 const typeIds = () => tracker.sessionTypes.map((t) => t.id);
 const estMini = (e?: Sessions) => e ? typeIds().filter((t) => e[t]).map((t) => `${typeIcon(t)}${e[t]}`).join(' ') : '';
 const estWords = (e?: Sessions) => e ? typeIds().filter((t) => e[t]).map((t) => `${e[t]} ${tracker.sessionTypes.find((x) => x.id === t)?.name.toLowerCase()}`).join(', ') : '';
-const hName = (id?: string) => tracker.harnesses.find((h) => h.id === id)?.name ?? id ?? '';
-function colorOf(i: Item): string {
-  const r = v.root(i);
-  if (r.color) return r.color;
-  const roots = v.children(null);
-  return PALETTE[Math.max(0, roots.indexOf(r)) % PALETTE.length];
-}
+/** First name from an email: lisa.k@x.com -> Lisa. */
+const firstName = (email: string) => cap(email.split('@')[0].split(/[._+-]/)[0] || email);
+const ownerSuffix = (h: Harness) => h.owner && h.owner !== currentEmail() ? ` (${firstName(h.owner)})` : '';
+const hName = (id?: string) => { const h = tracker.harnesses.find((x) => x.id === id); return h ? h.name + ownerSuffix(h) : id ?? ''; };
+/** Harnesses the signed-in person can start chats in: their own, and ones that belong to nobody. */
+const myHarnesses = () => tracker.harnesses.filter((h) => !h.revokedAt && (!h.owner || h.owner === currentEmail()));
+const colorOf = (i: Item) => v.colorOf(i);
 type Bar = { s: string; e: string; k: 'done' | 'doing' | 'plan' };
 function bar(i: Item): Bar | null {
   if (i.status === 'done') { const s = i.actual.start ?? i.planned.start; return s ? { s, e: i.actual.end ?? i.planned.end ?? s, k: 'done' } : null; }
@@ -137,7 +136,7 @@ const parentTitle = (i: Item) => { const p = i.parentId ? v.get(i.parentId) : un
 function rrow(i: Item) {
   const pt = parentTitle(i);
   return `<div class="rr"><button class="rrow" data-open="${esc(i.id)}">${stIcon(i)}<span class="t">${pt ? `<span class="pf">${esc(pt)} / </span>` : ''}${esc(i.title)}</span><span class="est">${estMini(v.estimateOf(i))}</span></button>
-    <button class="go" data-start="${esc(i.id)}" aria-label="Start a session on ${esc(i.title)}">${IC.play}${i.status === 'in_progress' ? 'Resume' : 'Start'}</button></div>`;
+    <button class="go" data-start="${esc(i.id)}" aria-label="${isPlanLevel(i.level) ? 'Plan' : 'Start a session on'} ${esc(i.title)}">${IC.play}${isPlanLevel(i.level) ? 'Plan' : i.status === 'in_progress' ? 'Resume' : 'Start'}</button></div>`;
 }
 function groups(list: Item[]) {
   const by = new Map<Item, Item[]>();
@@ -187,7 +186,7 @@ function treeRows(pid: string | null, d: number, out: string[], rel: { dep: Set<
   for (const c of v.children(pid)) {
     if (hideDone && c.status === 'done') continue;
     out.push(trow(c, d, rel));
-    if (open.has(c.id)) { treeRows(c.id, d + 1, out, rel); if (c.moreToCome) out.push(moreRow(c, d + 1)); }
+    if (open.has(c.id)) { treeRows(c.id, d + 1, out, rel); if (c.moreToCome && c.status !== 'done') out.push(moreRow(c, d + 1)); }
   }
 }
 function vBoard() {
@@ -293,9 +292,10 @@ function vAccess() {
   const me = currentEmail();
   const harness = (h: Harness) => `<li class="hcard${h.revokedAt ? ' revoked' : ''}">
       <div class="hc-top"><b>${esc(h.name)}</b><span class="chip ${h.revokedAt ? 'off' : 'on'}">${h.revokedAt ? 'Revoked' : 'Active'}</span></div>
+      <div class="hc-owner">${h.owner ? `<span class="avatar sm" aria-hidden="true">${esc(h.owner[0].toUpperCase())}</span>${esc(h.owner === me ? 'You' : firstName(h.owner))}` : '<span class="sub">Anyone</span>'}</div>
       <div class="key">trk_••••${esc(h.keyHint)}</div>
       <div class="hc-meta"><span>${IC[h.launch.kind === 'url' ? 'ext' : 'code']}${h.launch.kind === 'url' ? 'Opens a link' : 'Copies a command'}</span><span>${IC.clock}${esc(seen(h.lastSeen))}</span></div>
-      <div class="hc-acts"><button class="btn" data-rotate="${esc(h.id)}">${h.revokedAt ? 'New key' : 'Rotate'}</button>${h.revokedAt ? '' : `<button class="btn" data-revoke="${esc(h.id)}">Revoke</button>`}</div>
+      <div class="hc-acts"><button class="btn" data-editharness="${esc(h.id)}">Edit</button><button class="btn" data-rotate="${esc(h.id)}">${h.revokedAt ? 'New key' : 'Rotate'}</button>${h.revokedAt ? '' : `<button class="btn" data-revoke="${esc(h.id)}">Revoke</button>`}</div>
     </li>`;
   const person = (p: Person) => `<li class="prow"><span class="avatar" aria-hidden="true">${esc(p.email[0]?.toUpperCase() ?? '?')}</span>
       <span class="pmain"><span class="pmail">${esc(p.email)}${p.email === me ? ' <span class="sub">(you)</span>' : ''}</span>
@@ -392,10 +392,11 @@ function drawer(id: string) {
   const dr = (r: { start?: string; end?: string }) => esc(fmt(r.start, false)) + (r.end && r.end !== r.start ? '–' + esc(fmt(r.end, false)) : '');
   const date = i.status === 'done' && i.actual.start ? dr(i.actual) : fr ? `${esc(fmt(fr.start, false))}–${esc(fmt(fr.end, false))} (forecast)` : i.planned.start ? dr(i.planned) : '';
   const li = (x: Item, rm?: string) => `<li>${stIcon(x)}<button class="lb" data-open="${esc(x.id)}">${esc(x.title)}</button><span class="sub">${esc(v.root(x).title)}</span>${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
-  const canStart = v.isUnit(i) && i.level !== 'subtask' && i.status !== 'done';
+  const plan = isPlanLevel(i.level);
+  const canStart = plan || (v.isUnit(i) && i.level !== 'subtask' && i.status !== 'done');
   const body = editing ? editForm(i) : `
     <div class="facts"><span class="ink">${stIcon(i)}${KIND[k]}</span>${v.estimateOf(i) ? `<span class="est">${estMini(v.estimateOf(i))}</span>` : ''}${h ? `<span>${esc(hName(h.id))}</span>` : ''}${date ? `<span>${date}</span>` : ''}${i.labels.length ? `<span>${esc(i.labels.join(', '))}</span>` : ''}</div>
-    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button><button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
+    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${plan ? 'Plan in a chat' : i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button><button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
     ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
     <div class="sec"><h3>Expected outcome</h3><p style="margin:0;white-space:pre-line">${esc(i.description) || '<span class="sub">Not written yet.</span>'}</p></div>
@@ -426,6 +427,7 @@ function editForm(i: Item) {
   const kids = v.children(i.id).length > 0 || i.level === 'feature' || i.level === 'epic';
   return `<form class="form" id="editform">
     <label>Title<input name="title" value="${esc(i.title)}" required maxlength="80"></label>
+    ${!i.parentId ? `<label class="colorpick">Colour<input name="color" type="color" value="${esc(v.colorOf(i))}"></label>` : ''}
     <div class="row2">
       ${i.level === 'task' ? `<label>Session type<select name="sessionType">${opt('', '—', i.sessionType ?? '')}${tracker.sessionTypes.map((t) => opt(t.id, t.name, i.sessionType)).join('')}</select></label>` : ''}
       ${kids ? `<label>Children<select name="childOrder">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select></label>` : ''}
@@ -449,6 +451,7 @@ function readForm(i: Item): Partial<Item> {
     labels: (s('labels') ?? '').split(',').map((x) => x.trim()).filter(Boolean) };
   if (f.has('sessionType')) out.sessionType = s('sessionType') || undefined;
   if (f.has('childOrder')) out.childOrder = s('childOrder') as Item['childOrder'];
+  if (f.has('color')) out.color = s('color');
   if (NEXT_LEVEL[i.level] && i.status !== 'done') out.moreToCome = f.get('moreToCome') === 'on';
   if (f.has('harness')) out.harness = s('harness') || undefined;
   if (f.has('context')) out.context = s('context') || undefined;
@@ -464,24 +467,71 @@ function readForm(i: Item): Partial<Item> {
 }
 
 /* ---------- start dialog ---------- */
-const startPrompt = (i: Item, type: string) => `Use the tracker MCP server: start_session("${i.id}", "${type}") for ${i.title}.`;
+/**
+ * The first message of a chat. It carries enough to title the chat and to start without the tracker:
+ * what the item is, where it sits, what it should deliver and what it waits on. The MCP brief adds the rest.
+ */
+function startPrompt(i: Item, type: string): string {
+  const plan = isPlanLevel(i.level);
+  const p = i.parentId ? v.get(i.parentId) : undefined;
+  const st = (x: Item) => v.statusWord(x);
+  const L: string[] = [`${plan ? 'Plan' : cap(i.level)}: ${i.title}`, `${location.origin}/#item-${i.id}`];
+  const anc = v.ancestors(i).reverse();
+  if (anc.length) L.push(`In: ${anc.map((a) => a.title).join(' > ')}`);
+  if (p) {
+    const sib = v.work(p.id);
+    const n = sib.indexOf(i) + 1;
+    L.push(`${cap(i.level)} ${n} of ${sib.length}${p.childOrder === 'ordered' ? ', in order' : ''}${p.moreToCome ? ', more to come' : ''}:`);
+    const show = sib.slice(0, 8);
+    for (const x of show) L.push(`- ${x.title}${x === i ? ' (this one)' : ` (${st(x)})`}`);
+    if (sib.length > show.length) L.push(`- and ${sib.length - show.length} more`);
+  }
+  if (i.description.trim()) {
+    const d = i.description.trim();
+    L.push(`Expected outcome: ${d.length > 500 ? `${d.slice(0, 500).trimEnd()}…` : d}`);
+  } else L.push('Expected outcome: not written down yet.');
+  if (plan) {
+    const kids = v.children(i.id), done = kids.filter((x) => x.status === 'done').length;
+    L.push(`Under it: ${kids.length ? `${kids.length} ${NEXT_LEVEL[i.level]}${kids.length === 1 ? '' : 's'} (${done} done)` : 'nothing yet'}${i.moreToCome ? ', more to come' : ''}`);
+  } else {
+    const subs = v.subtasks(i.id), done = subs.filter((x) => x.status === 'done').length;
+    L.push(`Subtasks: ${subs.length ? `${subs.length} (${done} done)` : 'none yet'}${i.moreToCome ? ', more to come' : ''}`);
+  }
+  const deps = i.dependsOn.map((d) => v.get(d)).filter(Boolean) as Item[];
+  if (deps.length) L.push(`Waits on: ${deps.map((d) => `${d.title} (${st(d)})`).join(', ')}`);
+  const need = v.dependents(i.id);
+  if (need.length) L.push(`Needed by: ${need.map((d) => d.title).join(', ')}`);
+  L.push('', `Start with start_session("${i.id}", "${type}") on the tracker MCP server.${plan ? ` This is a planning chat about what goes under this ${i.level}, not the work itself.` : ''}`);
+  return L.join('\n');
+}
+/** Puts the prompt into a harness's start link or command. */
+function launchValue(h: Harness, prompt: string): string {
+  if (h.launch.kind === 'url') return h.launch.template.replace('{prompt}', encodeURIComponent(prompt));
+  return h.launch.template.replace('{prompt}', prompt.replace(/[\\"$`]/g, (c) => `\\${c}`));
+}
 function openStart(id: string, keep = false) {
   const i = v.get(id)!;
-  if (!keep || !start) start = { id, type: i.sessionType ?? typeIds()[0] };
-  const hid = v.harnessOf(i)?.id ?? tracker.harnesses[0]?.id;
-  const h = tracker.harnesses.find((x) => x.id === hid);
+  const plan = isPlanLevel(i.level);
+  if (!keep || !start) {
+    const mine = myHarnesses(), ownId = v.harnessOf(i)?.id, own = tracker.harnesses.find((x) => x.id === ownId);
+    const pick = mine.find((h) => h.id === own?.id) ?? mine.find((h) => own && ((h.preset && h.preset === own.preset) || h.name === own.name)) ?? mine[0] ?? own;
+    start = { id, type: i.sessionType ?? typeIds()[0], harness: pick?.id };
+  }
+  const h = tracker.harnesses.find((x) => x.id === start!.harness);
   const prompt = startPrompt(i, start.type);
-  const dest = hid ? v.destinationOf(i, hid) : undefined;
+  const dest = h ? v.destinationOf(i, h.id) : undefined;
   const isUrl = h?.launch.kind === 'url';
-  const value = h ? (isUrl ? h.launch.template.replace('{prompt}', encodeURIComponent(prompt)) : h.launch.template.replace('{prompt}', prompt.replace(/"/g, '\\"'))) : prompt;
+  const value = h ? launchValue(h, prompt) : prompt;
+  const choices = myHarnesses();
   $('dlg').innerHTML = `
-    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${esc(v.ancestors(i).reverse().map((a) => a.title).join(' / '))}</div><h2>${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
-    <div class="facts"><span class="ink">${esc(h?.name ?? 'No harness')}</span>${dest ? `<span>${esc(dest)}</span>` : ''}<span class="est">${estMini(v.estimateOf(i))}</span></div>
-    <div class="pills" style="margin:12px 0 0">${tracker.sessionTypes.map((t) => `<button class="pill" data-stype="${esc(t.id)}" aria-pressed="${start!.type === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
+    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${esc(v.ancestors(i).reverse().map((a) => a.title).join(' / '))}</div><h2>${plan ? 'Plan ' : ''}${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <div class="facts"><span class="ink">${esc(h ? hName(h.id) : 'No harness')}</span>${dest ? `<span>${esc(dest)}</span>` : ''}<span class="est">${plan ? '' : estMini(v.estimateOf(i))}</span></div>
+    ${choices.length > 1 ? `<div class="pills" style="margin:12px 0 0" aria-label="Harness">${choices.map((x) => `<button class="pill" data-sharness="${esc(x.id)}" aria-pressed="${x.id === h?.id}">${esc(hName(x.id))}</button>`).join('')}</div>` : ''}
+    <div class="pills" style="margin:8px 0 0" aria-label="Session type">${tracker.sessionTypes.map((t) => `<button class="pill" data-stype="${esc(t.id)}" aria-pressed="${start!.type === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
     <div class="prompt" id="launch-text">${esc(isUrl ? prompt : value)}</div>
-    <div class="acts">${isUrl ? `<a class="go primary" href="${esc(value)}" target="_blank" rel="noopener">${IC.play}Open ${esc(h!.name)}</a><button class="btn" data-copy="launch-text">Copy prompt</button>` : `<button class="go primary" data-copy="launch-text">${IC.play}Copy command</button>`}</div>
-    <p class="sub" style="font-size:13px;margin:10px 0 0">The task is marked in progress when the agent calls start_session.</p>
-    <details${briefOpen ? ' open' : ''} id="briefdet"><summary>What the agent gets</summary><pre class="brief">${esc(buildBrief(v, i, { sessionType: start.type }))}</pre></details>`;
+    <div class="acts">${h && isUrl ? `<a class="go primary" href="${esc(value)}" target="_blank" rel="noopener">${IC.play}Open ${esc(h.name)}</a><button class="btn" data-copy="launch-text">Copy prompt</button>` : `<button class="go primary" data-copy="launch-text">${IC.play}${h ? 'Copy command' : 'Copy prompt'}</button>`}</div>
+    <p class="sub" style="font-size:13px;margin:10px 0 0">${plan ? `The chat is logged on this ${esc(i.level)} as a planning session. Its status stays as it is.` : 'The task is marked in progress when the agent calls start_session.'}</p>
+    <details${briefOpen ? ' open' : ''} id="briefdet"><summary>What the agent gets</summary><pre class="brief">${esc(buildBrief(v, i, { sessionType: start.type, harnessId: h?.id }))}</pre></details>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
 }
@@ -576,33 +626,70 @@ async function setStatus(id: string, status: Item['status'], outcome?: string) {
   await write(() => api.call('PATCH', `/items/${encodeURIComponent(id)}`, { fields, expectedVersion: i.version }), `${i.title}: ${STATUS[status].toLowerCase()}.`);
 }
 function closeDialog() { $('dlg').classList.remove('on', 'wide'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; depFor = null; }
-function showKey(title: string, key: string) {
-  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
-    <p>Copy this key now. It is shown only once.</p><div class="keybox" id="newkey">${esc(key)}</div>
-    <div class="acts"><button class="go primary" data-copy="newkey">Copy key</button></div>`;
-  $('dlg').classList.add('on');
-  $('dlgscrim').classList.add('on');
-}
 function confirmDialog(title: string, text: string, action: string, onYes: () => void) {
   $('dlg').innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button class="go primary" id="yes">${esc(action)}</button><button class="btn" data-closedlg>Cancel</button></div>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
   $('yes').onclick = () => { closeDialog(); onYes(); };
 }
+/** Ready-made harnesses: pick one and only say whose it is. */
+const PRESETS: { id: string; name: string; note: string; launch: Harness['launch'] }[] = [
+  { id: 'claude', name: 'Claude', note: 'Opens a new chat in Claude', launch: { kind: 'url', template: 'https://claude.ai/new?q={prompt}' } },
+  { id: 'claude-code', name: 'Claude Code', note: 'Copies a claude command for the terminal', launch: { kind: 'command', template: 'claude "{prompt}"' } },
+  { id: 'codex', name: 'Codex', note: 'Copies a codex command for the terminal', launch: { kind: 'command', template: 'codex "{prompt}"' } },
+];
+function ownerOptions(cur?: string) {
+  const me = currentEmail();
+  const emails = [...new Set([...(people ?? []).map((p) => p.email), ...(me ? [me] : []), ...(cur ? [cur] : [])])];
+  return `<option value=""${cur ? '' : ' selected'}>Anyone</option>${emails.map((e) => `<option value="${esc(e)}"${e === cur ? ' selected' : ''}>${esc(e === me ? `You (${e})` : e)}</option>`).join('')}`;
+}
+function customFields(h?: Harness) {
+  return `<label>Name<input name="name" ${h ? '' : 'data-custom '}value="${esc(h?.name ?? '')}" placeholder="Cursor"></label>
+    <div class="row2"><label>Start opens<select name="kind"><option value="url"${h?.launch.kind === 'url' ? ' selected' : ''}>A link</option><option value="command"${h?.launch.kind === 'command' ? ' selected' : ''}>A command</option></select></label>
+    <label>Link or command<input name="template" value="${esc(h?.launch.template ?? '')}" placeholder="https://example.com/new?q={prompt}"></label></div>
+    <p class="sub" style="margin:-4px 0 0;font-size:13px">{prompt} is replaced by the start message.</p>`;
+}
 function harnessDialog() {
-  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">New harness</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+  if (!people) void loadPeople().then(() => { const s = document.querySelector<HTMLSelectElement>('#harnessform select[name=owner]'); if (s) s.innerHTML = ownerOptions(s.value || currentEmail()); });
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Add a harness</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <form class="form" id="harnessform">
-      <label>Id (kebab case)<input name="id" required pattern="[a-z0-9-]+" placeholder="cursor"></label>
-      <label>Name<input name="name" required placeholder="Cursor"></label>
-      <div class="row2"><label>Start opens<select name="kind"><option value="command">Command</option><option value="url">Link</option></select></label>
-      <label>Template<input name="template" required value="{prompt}"></label></div>
-      <label>Default context<textarea name="context"></textarea></label>
-      <div class="acts2"><button class="go primary" type="submit">Create and show key</button></div>
+      <label>Whose is it<select name="owner">${ownerOptions(currentEmail())}</select></label>
+      <fieldset class="presets"><legend>Which one</legend>
+        ${PRESETS.map((p, n) => `<label class="preset"><input type="radio" name="preset" value="${esc(p.id)}"${n === 0 ? ' checked' : ''}><b>${esc(p.name)}</b><span class="sub">${esc(p.note)}</span></label>`).join('')}
+        <label class="preset"><input type="radio" name="preset" value=""><b>Custom</b><span class="sub">Your own link or command</span></label>
+      </fieldset>
+      <div class="custom" hidden>${customFields()}</div>
+      <details><summary>Default context</summary><label>Instructions for every chat in this harness<textarea name="context"></textarea></label></details>
+      <div class="acts2"><button class="go primary" type="submit">Add and show key</button></div>
     </form>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
 }
-
+function editHarnessDialog(id: string) {
+  const h = tracker.harnesses.find((x) => x.id === id);
+  if (!h) return;
+  if (!people) void loadPeople().then(() => { const s = document.querySelector<HTMLSelectElement>('#editharnessform select[name=owner]'); if (s) s.innerHTML = ownerOptions(s.value || undefined); });
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(h.name)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <form class="form" id="editharnessform" data-id="${esc(h.id)}">
+      <label>Whose is it<select name="owner">${ownerOptions(h.owner)}</select></label>
+      ${customFields(h)}
+      <label>Default context<textarea name="context">${esc(h.context ?? '')}</textarea></label>
+      <div class="acts2"><button class="go primary" type="submit">Save</button></div>
+    </form>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+}
+function showKey(title: string, key: string, h?: Harness) {
+  const url = `${location.origin}/mcp`;
+  const cc = h?.preset === 'claude-code' ? `claude mcp add --transport http tracker ${url} --header "Authorization: Bearer ${key}"` : '';
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p>Copy this key now. It is shown only once.${h?.owner && h.owner !== currentEmail() ? ` Send it to ${esc(firstName(h.owner))} privately.` : ''}</p><div class="keybox" id="newkey">${esc(key)}</div>
+    <div class="acts"><button class="go primary" data-copy="newkey">Copy key</button></div>
+    <p class="sub" style="font-size:13px;margin:14px 0 4px">Connect the harness to the MCP server at <code>${esc(url)}</code>, sending the key as <code>Authorization: Bearer …</code>.</p>
+    ${cc ? `<p class="sub" style="font-size:13px;margin:8px 0 4px">For Claude Code, run:</p><div class="keybox" id="cccmd">${esc(cc)}</div><div class="acts"><button class="btn" data-copy="cccmd">Copy command</button></div>` : ''}`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+}
 /* ---------- routing ---------- */
 function render() {
   const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, guides: vGuides, deleted: vDeleted };
@@ -659,7 +746,7 @@ function sessionLinks(url: string): { label: string; href: string }[] {
 function sessionRow(s: Item['sessions'][number]) {
   const links = s.url ? sessionLinks(s.url) : [];
   const a = (l: { label: string; href: string }, first: boolean) => `<a class="${first ? 'go primary' : 'btn'} sm" href="${esc(l.href)}"${/^https?:/i.test(l.href) ? ' target="_blank" rel="noopener"' : ''}>${first ? IC.ext : ''}${esc(l.label)}</a>`;
-  return `<li class="srow"><span class="est">${typeIcon(s.type)}</span><span class="smain"><span>${esc(hName(s.harness))} · ${esc(when(s.startedAt))}</span><span class="sub">${s.endedAt ? `ended ${esc(when(s.endedAt))}` : 'open'}</span></span>
+  return `<li class="srow"><span class="est">${typeIcon(s.type)}</span><span class="smain"><span>${s.kind === 'plan' ? 'Planning · ' : ''}${esc(hName(s.harness))} · ${esc(when(s.startedAt))}</span><span class="sub">${s.endedAt ? `ended ${esc(when(s.endedAt))}` : 'open'}</span></span>
     <span class="slinks">${links.map((l, n) => a(l, n === 0)).join('')}<button class="btn sm" data-slink="${esc(s.id)}"${links.length ? ` aria-label="Change link"` : ''}>${links.length ? IC.edit : 'Add link'}</button></span></li>`;
 }
 function linkDialog(sid: string) {
@@ -693,11 +780,13 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
     if (ds.start) { briefOpen = false; openStart(ds.start); return; }
+    if (ds.sharness && start) { start.harness = ds.sharness; briefOpen = !!(document.getElementById('briefdet') as HTMLDetailsElement | null)?.open; openStart(start.id, true); return; }
+    if (ds.editharness) { editHarnessDialog(ds.editharness); return; }
     if (ds.stype && start) { start.type = ds.stype; briefOpen = !!(document.getElementById('briefdet') as HTMLDetailsElement | null)?.open; openStart(start.id, true); return; }
     if ('closedlg' in ds || t.id === 'dlgscrim') { closeDialog(); return; }
     if ('logout' in ds) { logout(cfg); return; }
@@ -832,13 +921,33 @@ function bindEvents() {
     }
     if (form.id === 'harnessform') {
       const f = new FormData(form);
-      const body = { id: f.get('id'), name: f.get('name'), launch: { kind: f.get('kind'), template: f.get('template') }, context: f.get('context') || undefined };
-      try { const r = await api.call<{ key: string }>('POST', '/harnesses', body); await reload(); render(); showKey(`Key for ${String(body.name)}`, r.key); }
-      catch (err) { toast(err instanceof Error ? err.message : 'Could not create.'); }
+      const preset = PRESETS.find((p) => p.id === f.get('preset'));
+      const body = {
+        owner: f.get('owner') || undefined, context: f.get('context') || undefined,
+        ...(preset ? { name: preset.name, launch: preset.launch, preset: preset.id }
+          : { name: String(f.get('name') ?? '').trim(), launch: { kind: f.get('kind'), template: String(f.get('template') ?? '').trim() } }),
+      };
+      try {
+        const r = await api.call<{ key: string; harness: Harness }>('POST', '/harnesses', body);
+        await reload(); render(); showKey(`Key for ${hName(r.harness.id)}`, r.key, r.harness);
+      } catch (err) { toast(err instanceof Error ? err.message : 'Could not add.'); }
+    }
+    if (form.id === 'editharnessform') {
+      const f = new FormData(form);
+      const body = { owner: String(f.get('owner') ?? ''), name: String(f.get('name') ?? '').trim(), context: String(f.get('context') ?? ''),
+        launch: { kind: f.get('kind'), template: String(f.get('template') ?? '').trim() } };
+      closeDialog();
+      await write(() => api.call('PUT', `/harnesses/${encodeURIComponent(form.dataset.id!)}`, body), 'Harness saved.');
     }
   });
   document.addEventListener('change', async (e) => {
     const t = e.target as HTMLInputElement, ds = t.dataset;
+    if (t.name === 'preset' && t.closest('#harnessform')) {
+      const custom = !t.value, box = document.querySelector<HTMLElement>('#harnessform .custom')!;
+      box.hidden = !custom;
+      for (const el of box.querySelectorAll<HTMLInputElement>('[data-custom],input[name=template]')) el.required = custom;
+      return;
+    }
     if (ds.deppick && depFor) { if (t.checked) depSel.add(ds.deppick); else depSel.delete(ds.deppick); drawDeps(); return; }
     if (ds.cap !== undefined || ds.note !== undefined) {
       const week = ds.cap ?? ds.note!;
