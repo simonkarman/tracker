@@ -38,7 +38,7 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   L.push(`# ${t.name}`);
   L.push(`You're in ${opts.sessionId ? `${plan ? 'planning ' : ''}session ${opts.sessionId}` : `a ${plan ? 'planning ' : ''}session`} on ${item.level} ${item.id} from ${t.name}.` +
     (ty ? ` This is a ${ty.name.toLowerCase()} session of about ${ty.minutes} minutes.` : '') + ' The owner started it and guides it.');
-  if (plan) L.push(`This is a planning chat: you and the owner work out what goes under this ${item.level}. You don't do the work itself; that happens in each task's own session.`);
+  if (plan) L.push('', `**This is a planning chat about what goes under this ${item.level}, not the work itself.** You and the owner work out its ${next}s, their expected outcomes, order and dependencies. The work happens later, in each task's own session.`);
   const session = opts.sessionId ? item.sessions.find((x) => x.id === opts.sessionId) : undefined;
   if (session && !session.url) {
     L.push(`If you know the link to this chat, save it with link_session("${session.id}", url) so the owner can jump back to it.`);
@@ -109,5 +109,14 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   const waits = v.blockers(item);
   if (waits.length) L.push('Note: this item still waits on ' + waits.map((b) => `${v.get(b.id)?.title} (${b.id}, ${b.reason})`).join(', ') + '.');
 
+  const chats = item.sessions.filter((s) => s.id !== opts.sessionId && s.url);
+  if (chats.length) {
+    L.push('', '## Earlier chats on this item', 'Look here first if work may already have been done:');
+    for (const s of chats) L.push(`- ${s.kind === 'plan' ? 'Planning, ' : ''}${s.startedAt.slice(0, 10)}${s.endedAt ? '' : ' (still open)'}: ${s.url}`);
+  }
+  if (item.comments.length) {
+    L.push('', '## Comments');
+    for (const c of item.comments.slice(-8)) L.push(`- ${c.at.slice(0, 10)}, ${c.author}: ${c.body}`);
+  }
   return L.join('\n');
 }

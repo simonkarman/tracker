@@ -198,6 +198,7 @@ export interface Tracker {
   description: string;       // what the project is, in one or two lines
   context?: string;          // how the owner wants to work in this project, in every harness
   owner: string;             // single user for now
+  nicknames?: Record<string, string>; // email -> name shown in the app, e.g. { "mail@x.nl": "Simon" }
   sessionTypes: SessionType[];
   defaultCapacity: Sessions; // e.g. { car: 6, desk: 2 } per week
   weeks: WeekCapacity[];

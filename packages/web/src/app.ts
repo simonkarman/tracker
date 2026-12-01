@@ -19,7 +19,7 @@ let api: Api;
 let cfg: WebConfig;
 let tracker: Tracker;
 let v: TrackerView;
-let view: View = 'ready';
+let view: View = 'board';
 let filter = 'all';
 let tlMode: 'epics' | 'detail' = 'epics';
 let hideDone = false;
@@ -96,7 +96,11 @@ const estMini = (e?: Sessions) => e ? typeIds().filter((t) => e[t]).map((t) => `
 const estWords = (e?: Sessions) => e ? typeIds().filter((t) => e[t]).map((t) => `${e[t]} ${tracker.sessionTypes.find((x) => x.id === t)?.name.toLowerCase()}`).join(', ') : '';
 /** First name from an email: lisa.k@x.com -> Lisa. */
 const firstName = (email: string) => cap(email.split('@')[0].split(/[._+-]/)[0] || email);
-const ownerSuffix = (h: Harness) => h.owner && h.owner !== currentEmail() ? ` (${firstName(h.owner)})` : '';
+/** The name the app shows for a person: their nickname, or the first part of their email. */
+const nameOf = (email: string) => tracker.nicknames?.[email.toLowerCase()] ?? firstName(email);
+const ownerSuffix = (h: Harness) => h.owner && h.owner !== currentEmail() ? ` (${nameOf(h.owner)})` : '';
+/** The level of an item as an icon, with its name for screen readers and on hover. */
+const lvIcon = (level: Item['level']) => `<span class="lv" title="${cap(level)}" aria-label="${cap(level)}">${IC[`lv_${level}`]}</span>`;
 const hName = (id?: string) => { const h = tracker.harnesses.find((x) => x.id === id); return h ? h.name + ownerSuffix(h) : id ?? ''; };
 /** Harnesses the signed-in person can start chats in: their own, and ones that belong to nobody. */
 const myHarnesses = () => tracker.harnesses.filter((h) => !h.revokedAt && (!h.owner || h.owner === currentEmail()));
@@ -129,19 +133,26 @@ function figs() {
   $('figs').innerHTML = `<div><b>${tasks.filter((i) => v.isReady(i)).length}</b>ready</div><div><b>${tasks.filter((i) => i.status === 'in_progress').length}</b>in progress</div>
     <div><b>${tasks.filter((i) => stKind(i) === 'wait').length}</b>waiting</div><div class="w"><b>${warnings()}</b>warnings</div>`;
   $('asof').textContent = fmt(today());
+  const me = currentEmail();
+  if (me && tracker.nicknames?.[me]) $('who').textContent = $('menuwho').textContent = tracker.nicknames[me];
 }
 
 /* ---------- ready ---------- */
-const parentTitle = (i: Item) => { const p = i.parentId ? v.get(i.parentId) : undefined; return p && p.level !== 'epic' ? p.title : ''; };
 function rrow(i: Item) {
-  const pt = parentTitle(i);
-  return `<div class="rr"><button class="rrow" data-open="${esc(i.id)}">${stIcon(i)}<span class="t">${pt ? `<span class="pf">${esc(pt)} / </span>` : ''}${esc(i.title)}</span><span class="est">${estMini(v.estimateOf(i))}</span></button>
+  return `<div class="rr"><button class="rrow" data-open="${esc(i.id)}">${stIcon(i)}${i.level !== 'task' ? lvIcon(i.level) : ''}<span class="t">${esc(i.title)}</span><span class="est">${estMini(v.estimateOf(i))}</span></button>
     <button class="go" data-start="${esc(i.id)}" aria-label="${isPlanLevel(i.level) ? 'Plan' : 'Start a session on'} ${esc(i.title)}">${IC.play}${isPlanLevel(i.level) ? 'Plan' : i.status === 'in_progress' ? 'Resume' : 'Start'}</button></div>`;
 }
 function groups(list: Item[]) {
-  const by = new Map<Item, Item[]>();
-  for (const i of list) { const e = v.root(i); by.set(e, [...(by.get(e) ?? []), i]); }
-  return `<div class="cols">${[...by].map(([e, l]) => `<section class="grp"><h3>${esc(e.title)}</h3>${l.map(rrow).join('')}</section>`).join('')}</div>`;
+  const byRoot = new Map<Item, Map<Item | null, Item[]>>();
+  for (const i of list) {
+    const r = v.root(i), p = i.parentId ? v.get(i.parentId)! : null;
+    const sub = p && p !== r ? p : null;
+    const m = byRoot.get(r) ?? new Map<Item | null, Item[]>();
+    m.set(sub, [...(m.get(sub) ?? []), i]);
+    byRoot.set(r, m);
+  }
+  return `<div class="cols">${[...byRoot].map(([r, m]) => `<section class="grp" style="--c:${colorOf(r)}"><h3>${lvIcon(r.level)}${esc(r.title)}</h3>
+    ${[...m].map(([f, l]) => `${f ? `<h4>${lvIcon(f.level)}<button class="lb" data-open="${esc(f.id)}">${esc(f.title)}</button></h4>` : ''}<div class="rlist${f ? ' sub' : ''}">${l.map(rrow).join('')}</div>`).join('')}</section>`).join('')}</div>`;
 }
 function vReady() {
   if (!tracker.items.length) return `<p class="empty">The tracker is empty. Add an epic on the Board, or ask a harness to create items.</p>`;
@@ -223,8 +234,9 @@ function settingsPanel() {
 function vTimeline() {
   return `<div class="bar-top">${([['epics', 'Epics'], ['detail', 'Detail']] as const).map(([k, t]) => `<button class="pill" data-tl="${k}" aria-pressed="${tlMode === k}">${t}</button>`).join('')}<span class="sp"></span>
     <button class="pill" data-settings aria-pressed="${showSettings}">${IC.gear}Forecast</button></div>
-    ${showSettings ? settingsPanel() : ''}<div class="tl" id="tl"></div>
-    <div class="legend lg"><span><i style="background:#14a08b;opacity:.6"></i>Done</span><span><i style="box-shadow:inset 0 0 0 1.5px #14a08b"></i>Forecast</span><span><i style="outline:1.5px dashed #14a08b;outline-offset:-1.5px"></i>Waiting</span></div>`;
+    <div class="tl" id="tl"></div>
+    <div class="legend lg"><span><i style="background:#14a08b;opacity:.6"></i>Done</span><span><i style="box-shadow:inset 0 0 0 1.5px #14a08b"></i>Forecast</span><span><i style="outline:1.5px dashed #14a08b;outline-offset:-1.5px"></i>Waiting</span></div>
+    ${showSettings ? `<div id="fsettings" class="fsettings">${settingsPanel()}</div>` : ''}`;
 }
 function drawTimeline() {
   const el = document.getElementById('tl');
@@ -292,30 +304,37 @@ function vAccess() {
   const me = currentEmail();
   const harness = (h: Harness) => `<li class="hcard${h.revokedAt ? ' revoked' : ''}">
       <div class="hc-top"><b>${esc(h.name)}</b><span class="chip ${h.revokedAt ? 'off' : 'on'}">${h.revokedAt ? 'Revoked' : 'Active'}</span></div>
-      <div class="hc-owner">${h.owner ? `<span class="avatar sm" aria-hidden="true">${esc(h.owner[0].toUpperCase())}</span>${esc(h.owner === me ? 'You' : firstName(h.owner))}` : '<span class="sub">Anyone</span>'}</div>
+      <div class="hc-owner">${h.owner ? `<span class="avatar sm" aria-hidden="true">${esc(nameOf(h.owner)[0].toUpperCase())}</span>${esc(h.owner === me ? `${nameOf(h.owner)} (you)` : nameOf(h.owner))}` : '<span class="sub">Anyone</span>'}</div>
       <div class="key">trk_••••${esc(h.keyHint)}</div>
       <div class="hc-meta"><span>${IC[h.launch.kind === 'url' ? 'ext' : 'code']}${h.launch.kind === 'url' ? 'Opens a link' : 'Copies a command'}</span><span>${IC.clock}${esc(seen(h.lastSeen))}</span></div>
-      <div class="hc-acts"><button class="btn" data-editharness="${esc(h.id)}">Edit</button><button class="btn" data-rotate="${esc(h.id)}">${h.revokedAt ? 'New key' : 'Rotate'}</button>${h.revokedAt ? '' : `<button class="btn" data-revoke="${esc(h.id)}">Revoke</button>`}</div>
+      <div class="hc-acts"><button class="btn" data-hinfo="${esc(h.id)}">${IC.info}How it connects</button><button class="btn" data-editharness="${esc(h.id)}">Edit</button></div>
     </li>`;
-  const person = (p: Person) => `<li class="prow"><span class="avatar" aria-hidden="true">${esc(p.email[0]?.toUpperCase() ?? '?')}</span>
-      <span class="pmain"><span class="pmail">${esc(p.email)}${p.email === me ? ' <span class="sub">(you)</span>' : ''}</span>
+  const person = (p: Person) => `<li class="prow"><span class="avatar" aria-hidden="true">${esc(nameOf(p.email)[0]?.toUpperCase() ?? '?')}</span>
+      <span class="pmain"><span class="pmail"><b>${esc(nameOf(p.email))}</b>${p.email === me ? ' <span class="sub">(you)</span>' : ''} <span class="sub">${esc(p.email)}</span></span>
       <span class="sub">${p.status === 'invited' ? 'Invited, has not signed in yet' : p.status === 'active' ? `Can sign in${p.createdAt ? ` · since ${esc(fmt(p.createdAt.slice(0, 10)))}` : ''}` : 'Needs attention in Cognito'}</span></span>
-      ${p.status === 'invited' ? `<button class="btn" data-resend="${esc(p.email)}">Resend</button>` : ''}</li>`;
+      <button class="btn sm" data-nick="${esc(p.email)}" aria-label="Change the name shown for ${esc(p.email)}">${IC.edit}Name</button>${p.status === 'invited' ? `<button class="btn sm" data-resend="${esc(p.email)}">Resend</button>` : ''}</li>`;
   return `<div class="access">
-    <section>
-      <h2>Connect</h2>
-      <p class="sub lead">Add this MCP server to a harness. Each harness signs in with its own key, sent as <code>Authorization: Bearer trk_…</code>.</p>
-      <div class="endpoint"><span class="key" id="mcp-url">${esc(location.origin)}/mcp</span><button class="btn" data-copy="mcp-url">${IC.copy}Copy</button></div>
-    </section>
-    <section>
-      <div class="bar-top"><h2 style="margin:0">Harness keys</h2><span class="sp"></span><button class="pill" data-addharness>${IC.plus}Harness</button></div>
-      ${tracker.harnesses.length ? `<ul class="hcards">${tracker.harnesses.map(harness).join('')}</ul>` : '<p class="empty">No harness yet. Add one to get a key.</p>'}
-    </section>
     <section>
       <div class="bar-top"><h2 style="margin:0">People</h2><span class="sp"></span><button class="pill" data-invite>${IC.plus}Person</button></div>
       <p class="sub lead">Everyone here can sign in and works in this same tracker.</p>
       ${people ? `<ul class="people">${people.map(person).join('')}</ul>` : '<p class="empty">Loading…</p>'}
+    </section>
+    <section>
+      <div class="bar-top"><h2 style="margin:0">Harnesses</h2><span class="sp"></span><button class="pill" data-addharness>${IC.plus}Harness</button></div>
+      <p class="sub lead">Each harness is an AI app with its own key, so the tracker knows who did what.</p>
+      ${tracker.harnesses.length ? `<ul class="hcards">${tracker.harnesses.map(harness).join('')}</ul>` : '<p class="empty">No harness yet. Add one to get a key.</p>'}
     </section></div>`;
+}
+function nickDialog(email: string) {
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Name for ${esc(email)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p class="sub" style="margin:0 0 12px">The app shows this name instead of the email, for example in the header and on harnesses.</p>
+    <form class="form" id="nickform" data-email="${esc(email)}">
+      <label>Name<input name="nickname" maxlength="40" autocomplete="off" value="${esc(tracker.nicknames?.[email] ?? '')}" placeholder="${esc(firstName(email))}"></label>
+      <div class="acts2"><button class="go primary" type="submit">Save</button></div>
+    </form>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+  (document.querySelector('#nickform input') as HTMLInputElement).select();
 }
 function inviteDialog() {
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Add a person</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
@@ -391,12 +410,12 @@ function drawer(id: string) {
   const k = stKind(i);
   const dr = (r: { start?: string; end?: string }) => esc(fmt(r.start, false)) + (r.end && r.end !== r.start ? '–' + esc(fmt(r.end, false)) : '');
   const date = i.status === 'done' && i.actual.start ? dr(i.actual) : fr ? `${esc(fmt(fr.start, false))}–${esc(fmt(fr.end, false))} (forecast)` : i.planned.start ? dr(i.planned) : '';
-  const li = (x: Item, rm?: string) => `<li>${stIcon(x)}<button class="lb" data-open="${esc(x.id)}">${esc(x.title)}</button><span class="sub">${esc(v.root(x).title)}</span>${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
+  const li = (x: Item, rm?: string) => `<li>${stIcon(x)}${lvIcon(x.level)}<button class="lb" data-open="${esc(x.id)}">${esc(x.title)}</button><span class="sub">${esc(v.root(x).title)}</span>${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
   const plan = isPlanLevel(i.level);
   const canStart = plan || (v.isUnit(i) && i.level !== 'subtask' && i.status !== 'done');
   const body = editing ? editForm(i) : `
     <div class="facts"><span class="ink">${stIcon(i)}${KIND[k]}</span>${v.estimateOf(i) ? `<span class="est">${estMini(v.estimateOf(i))}</span>` : ''}${h ? `<span>${esc(hName(h.id))}</span>` : ''}${date ? `<span>${date}</span>` : ''}${i.labels.length ? `<span>${esc(i.labels.join(', '))}</span>` : ''}</div>
-    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${plan ? 'Plan in a chat' : i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button><button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus} ${esc(NEXT_LEVEL[i.level]!)}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
+    <div class="acts2" style="margin:12px 0">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${plan ? 'Plan in a chat' : i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}<button class="btn stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button><button class="btn" data-edit>Edit</button>${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus}${lvIcon(NEXT_LEVEL[i.level]!)}${esc(cap(NEXT_LEVEL[i.level]!))}</button>` : ''}<button class="btn danger" data-delete="${esc(i.id)}">Delete</button></div>
     ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
     <div class="sec"><h3>Expected outcome</h3><p style="margin:0;white-space:pre-line">${esc(i.description) || '<span class="sub">Not written yet.</span>'}</p></div>
@@ -418,7 +437,9 @@ function drawer(id: string) {
     <details><summary>Session brief</summary><p><button class="btn" data-copy="brief-text">Copy</button></p><pre class="brief" id="brief-text">${esc(buildBrief(v, i))}</pre></details>
     <p class="sub" style="margin-top:16px;font-size:13px">Version ${i.version} · changed ${esc(fmt(i.updatedAt.slice(0, 10), false))} by ${esc(i.updatedBy === tracker.owner ? cap(i.updatedBy) : hName(i.updatedBy))}</p>`;
   $('drawer').innerHTML = `
-    <div class="dh"><div style="flex:1"><div class="crumbs">${anc.map((a) => `<button data-open="${esc(a.id)}">${esc(a.title)}</button><span>/</span>`).join('')}<span>${esc(i.level)}</span><button class="idchip" data-copyid="${esc(i.id)}" title="Copy the id" aria-label="Copy the id ${esc(i.id)}">${esc(i.id)}${IC.copy}</button></div><h2>${esc(i.title)}</h2></div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
+    <div class="dh"><div style="flex:1;min-width:0">${anc.length ? `<nav class="crumbs" aria-label="Part of">${anc.map((a) => `<button data-open="${esc(a.id)}">${lvIcon(a.level)}<span>${esc(a.title)}</span></button>`).join('<span class="sep" aria-hidden="true">›</span>')}</nav>` : ''}
+      <div class="kindrow"><span class="kind">${lvIcon(i.level)}${cap(i.level)}</span><button class="idchip" data-copyid="${esc(i.id)}" title="Copy the id" aria-label="Copy the id ${esc(i.id)}">${esc(i.id)}${IC.copy}</button></div>
+      <h2>${esc(i.title)}</h2></div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
     <div class="db">${body}</div>`;
   document.body.classList.add('open');
 }
@@ -469,39 +490,80 @@ function readForm(i: Item): Partial<Item> {
 /* ---------- start dialog ---------- */
 /**
  * The first message of a chat. It carries enough to title the chat and to start without the tracker:
- * what the item is, where it sits, what it should deliver and what it waits on. The MCP brief adds the rest.
+ * what the item is, where it sits, what it should deliver, its steps, earlier work and comments.
+ * The MCP brief adds the rest.
  */
 function startPrompt(i: Item, type: string): string {
   const plan = isPlanLevel(i.level);
+  const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n).trimEnd()}…` : t);
+  const named = (x: Item) => `${x.title} (${v.statusWord(x)})`;
+  const bullets = (xs: Item[], max = 8) => [...xs.slice(0, max).map((x) => `- ${named(x)}`), ...(xs.length > max ? [`- and ${xs.length - max} more`] : [])];
+  const L: string[] = [plan ? `Plan the ${i.level}: ${i.title}` : `${cap(i.level)}: ${i.title}`, `${location.origin}/#item-${i.id}`];
+
+  // Where it sits
   const p = i.parentId ? v.get(i.parentId) : undefined;
-  const st = (x: Item) => v.statusWord(x);
-  const L: string[] = [`${plan ? 'Plan' : cap(i.level)}: ${i.title}`, `${location.origin}/#item-${i.id}`];
-  const anc = v.ancestors(i).reverse();
-  if (anc.length) L.push(`In: ${anc.map((a) => a.title).join(' > ')}`);
-  if (p) {
-    const sib = v.work(p.id);
-    const n = sib.indexOf(i) + 1;
-    L.push(`${cap(i.level)} ${n} of ${sib.length}${p.childOrder === 'ordered' ? ', in order' : ''}${p.moreToCome ? ', more to come' : ''}:`);
-    const show = sib.slice(0, 8);
-    for (const x of show) L.push(`- ${x.title}${x === i ? ' (this one)' : ` (${st(x)})`}`);
-    if (sib.length > show.length) L.push(`- and ${sib.length - show.length} more`);
+  const g = p?.parentId ? v.get(p.parentId) : undefined;
+  L.push('', 'WHERE IT SITS');
+  if (!p) L.push(`A ${i.level} at the top of the tracker.`);
+  else {
+    L.push(`Part of the ${p.level} "${p.title}"${g ? `, in the ${g.level} "${g.title}"` : ''}.`);
+    const sib = v.work(p.id), others = sib.filter((x) => x !== i);
+    const more = p.moreToCome ? ` More ${i.level}s will be added to it later.` : '';
+    if (!others.length) L.push(`This is the only ${i.level} in the ${p.level} for now.${more}`);
+    else if (p.childOrder === 'ordered') {
+      const n = sib.indexOf(i), before = sib.slice(0, n), after = sib.slice(n + 1);
+      L.push(`It is ${i.level} ${n + 1} of ${sib.length}, and they are done in order${n === 0 ? '; this is the first' : after.length ? '' : '; this is the last'}.${more}`);
+      if (before.length) L.push('Before it:', ...bullets(before));
+      if (after.length) L.push('After it:', ...bullets(after));
+    } else {
+      L.push(`One of ${sib.length} ${i.level}s in the ${p.level}, in any order.${more}`, 'The others:', ...bullets(others));
+    }
   }
-  if (i.description.trim()) {
-    const d = i.description.trim();
-    L.push(`Expected outcome: ${d.length > 500 ? `${d.slice(0, 500).trimEnd()}…` : d}`);
-  } else L.push('Expected outcome: not written down yet.');
+
+  // What it should deliver
+  L.push('', 'WHAT IT SHOULD DELIVER');
+  L.push(i.description.trim() ? short(i.description.trim(), 800) : 'Not written down yet. Ask me what this should deliver before anything else.');
+  if (i.context?.trim()) L.push(`Context: ${short(i.context.trim(), 400)}`);
+  if (i.outcome?.trim()) L.push(`Actual outcome so far: ${short(i.outcome.trim(), 300)}`);
+
+  // Steps, or what is under it
   if (plan) {
-    const kids = v.children(i.id), done = kids.filter((x) => x.status === 'done').length;
-    L.push(`Under it: ${kids.length ? `${kids.length} ${NEXT_LEVEL[i.level]}${kids.length === 1 ? '' : 's'} (${done} done)` : 'nothing yet'}${i.moreToCome ? ', more to come' : ''}`);
+    const kids = v.children(i.id);
+    L.push('', `WHAT IS UNDER IT${kids.length ? ` (${kids.filter((x) => x.status === 'done').length} of ${kids.length} done)` : ''}`);
+    if (kids.length) L.push(...bullets(kids, 12)); else L.push(`No ${NEXT_LEVEL[i.level]}s yet.`);
+    if (i.moreToCome) L.push(`More ${NEXT_LEVEL[i.level]}s are expected.`);
   } else {
-    const subs = v.subtasks(i.id), done = subs.filter((x) => x.status === 'done').length;
-    L.push(`Subtasks: ${subs.length ? `${subs.length} (${done} done)` : 'none yet'}${i.moreToCome ? ', more to come' : ''}`);
+    const subs = v.subtasks(i.id);
+    L.push('', `STEPS${subs.length ? ` (${subs.filter((x) => x.status === 'done').length} of ${subs.length} done)` : ''}`);
+    if (subs.length) L.push(...bullets(subs, 12)); else L.push('No subtasks yet.');
+    if (i.moreToCome) L.push('More subtasks are expected.');
   }
-  const deps = i.dependsOn.map((d) => v.get(d)).filter(Boolean) as Item[];
-  if (deps.length) L.push(`Waits on: ${deps.map((d) => `${d.title} (${st(d)})`).join(', ')}`);
-  const need = v.dependents(i.id);
-  if (need.length) L.push(`Needed by: ${need.map((d) => d.title).join(', ')}`);
-  L.push('', `Start with start_session("${i.id}", "${type}") on the tracker MCP server.${plan ? ` This is a planning chat about what goes under this ${i.level}, not the work itself.` : ''}`);
+
+  // Dependencies
+  const deps = i.dependsOn.map((d) => v.get(d)).filter(Boolean) as Item[], need = v.dependents(i.id);
+  if (deps.length || need.length) {
+    L.push('', 'DEPENDENCIES');
+    if (deps.length) L.push(`Waits on: ${deps.map(named).join(', ')}`);
+    if (need.length) L.push(`Needed by: ${need.map(named).join(', ')}`);
+  }
+
+  // Earlier work: chats and links
+  const chats = i.sessions.filter((x) => x.url);
+  if (chats.length || i.links.length) {
+    L.push('', 'EARLIER WORK (look here first)');
+    for (const x of chats.slice(-5)) L.push(`- ${x.kind === 'plan' ? 'Planning chat' : 'Chat'} with ${hName(x.harness)}, ${fmt(x.startedAt.slice(0, 10), false)}: ${x.url}`);
+    for (const l of i.links) L.push(`- ${l.label}: ${l.url}`);
+  }
+
+  // Comments
+  if (i.comments.length) {
+    L.push('', 'COMMENTS');
+    for (const c of i.comments.slice(-4)) L.push(`- ${c.author === tracker.owner ? cap(c.author) : hName(c.author)}, ${fmt(c.at.slice(0, 10), false)}: ${short(c.body.replace(/\s+/g, ' '), 240)}`);
+  }
+
+  L.push('');
+  if (plan) L.push(`This is a planning chat about what goes under this ${i.level}, not the work itself.`);
+  L.push(`Start with start_session("${i.id}", "${type}") on the tracker MCP server.`);
   return L.join('\n');
 }
 /** Puts the prompt into a harness's start link or command. */
@@ -524,7 +586,7 @@ function openStart(id: string, keep = false) {
   const value = h ? launchValue(h, prompt) : prompt;
   const choices = myHarnesses();
   $('dlg').innerHTML = `
-    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${esc(v.ancestors(i).reverse().map((a) => a.title).join(' / '))}</div><h2>${plan ? 'Plan ' : ''}${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${v.ancestors(i).reverse().map((a) => `<span>${lvIcon(a.level)}${esc(a.title)}</span>`).join('<span class="sep" aria-hidden="true">›</span>')}</div><h2>${lvIcon(i.level)} ${plan ? 'Plan ' : ''}${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <div class="facts"><span class="ink">${esc(h ? hName(h.id) : 'No harness')}</span>${dest ? `<span>${esc(dest)}</span>` : ''}<span class="est">${plan ? '' : estMini(v.estimateOf(i))}</span></div>
     ${choices.length > 1 ? `<div class="pills" style="margin:12px 0 0" aria-label="Harness">${choices.map((x) => `<button class="pill" data-sharness="${esc(x.id)}" aria-pressed="${x.id === h?.id}">${esc(hName(x.id))}</button>`).join('')}</div>` : ''}
     <div class="pills" style="margin:8px 0 0" aria-label="Session type">${tracker.sessionTypes.map((t) => `<button class="pill" data-stype="${esc(t.id)}" aria-pressed="${start!.type === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
@@ -579,7 +641,7 @@ function drawDeps() {
       const why = depBlock(i, x), on = depSel.has(x.id);
       rows.push(`<div class="dr${why ? ' off' : ''}${on ? ' on' : ''}" style="--d:${d}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
         <button class="chev${has && !q ? '' : ' none'}" data-depfold="${esc(x.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(x.title)}"${has && !q ? '' : ' tabindex="-1"'}>${IC.chev}</button>
-        <label><input type="checkbox" data-deppick="${esc(x.id)}"${on ? ' checked' : ''}${why ? ' disabled' : ''}>${stIcon(x)}<span class="dt">${esc(x.title)}</span><span class="sub">${why ? esc(why) : esc(x.level)}</span></label></div>`);
+        <label><input type="checkbox" data-deppick="${esc(x.id)}"${on ? ' checked' : ''}${why ? ' disabled' : ''}>${stIcon(x)}${lvIcon(x.level)}<span class="dt">${esc(x.title)}</span>${why ? `<span class="sub">${esc(why)}</span>` : ''}</label></div>`);
       if (has && ex) walk(x.id, d + 1);
     }
   };
@@ -625,7 +687,8 @@ async function setStatus(id: string, status: Item['status'], outcome?: string) {
   closeDialog();
   await write(() => api.call('PATCH', `/items/${encodeURIComponent(id)}`, { fields, expectedVersion: i.version }), `${i.title}: ${STATUS[status].toLowerCase()}.`);
 }
-function closeDialog() { $('dlg').classList.remove('on', 'wide'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; depFor = null; }
+let dlgLock = false;
+function closeDialog() { dlgLock = false; $('dlg').classList.remove('on', 'wide'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; depFor = null; }
 function confirmDialog(title: string, text: string, action: string, onYes: () => void) {
   $('dlg').innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button class="go primary" id="yes">${esc(action)}</button><button class="btn" data-closedlg>Cancel</button></div>`;
   $('dlg').classList.add('on');
@@ -660,6 +723,7 @@ function harnessDialog() {
       </fieldset>
       <div class="custom" hidden>${customFields()}</div>
       <details><summary>Default context</summary><label>Instructions for every chat in this harness<textarea name="context"></textarea></label></details>
+      <p class="sub" style="font-size:13px;margin:0">Next you get a key. With it, the app connects to the tracker's MCP server at <code>${esc(location.origin)}/mcp</code>.</p>
       <div class="acts2"><button class="go primary" type="submit">Add and show key</button></div>
     </form>`;
   $('dlg').classList.add('on');
@@ -679,14 +743,38 @@ function editHarnessDialog(id: string) {
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
 }
+/** How to connect a harness to the MCP server, with copy buttons. key is the real key when it was just made. */
+function connectHelp(h: Harness | undefined, key?: string) {
+  const url = `${location.origin}/mcp`, k = key ?? 'YOUR_KEY';
+  const cc = `claude mcp add --transport http tracker ${url} --header "Authorization: Bearer ${k}"`;
+  return `<div class="connect">
+    <p class="sub">Add an MCP server to the app with this address:</p>
+    <div class="endpoint"><span class="key" id="mcpurl">${esc(url)}</span><button class="btn sm" type="button" data-copy="mcpurl">${IC.copy}Copy</button></div>
+    <p class="sub">and send the key in this header:</p>
+    <div class="endpoint"><span class="key" id="mcphdr">Authorization: Bearer ${esc(k)}</span><button class="btn sm" type="button" data-copy="mcphdr">${IC.copy}Copy</button></div>
+    ${h?.preset === 'claude-code' ? `<p class="sub">For Claude Code, run this in a terminal:</p><div class="endpoint"><span class="key" id="cccmd">${esc(cc)}</span><button class="btn sm" type="button" data-copy="cccmd">${IC.copy}Copy</button></div>` : ''}
+  </div>`;
+}
 function showKey(title: string, key: string, h?: Harness) {
-  const url = `${location.origin}/mcp`;
-  const cc = h?.preset === 'claude-code' ? `claude mcp add --transport http tracker ${url} --header "Authorization: Bearer ${key}"` : '';
-  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
-    <p>Copy this key now. It is shown only once.${h?.owner && h.owner !== currentEmail() ? ` Send it to ${esc(firstName(h.owner))} privately.` : ''}</p><div class="keybox" id="newkey">${esc(key)}</div>
-    <div class="acts"><button class="go primary" data-copy="newkey">Copy key</button></div>
-    <p class="sub" style="font-size:13px;margin:14px 0 4px">Connect the harness to the MCP server at <code>${esc(url)}</code>, sending the key as <code>Authorization: Bearer …</code>.</p>
-    ${cc ? `<p class="sub" style="font-size:13px;margin:8px 0 4px">For Claude Code, run:</p><div class="keybox" id="cccmd">${esc(cc)}</div><div class="acts"><button class="btn" data-copy="cccmd">Copy command</button></div>` : ''}`;
+  dlgLock = true;
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(title)}</h2></div>
+    <p style="margin:0 0 8px">This key is shown only once.${h?.owner && h.owner !== currentEmail() ? ` Send it to ${esc(nameOf(h.owner))} privately.` : ''}</p>
+    <div class="endpoint"><span class="key" id="newkey">${esc(key)}</span><button class="go primary" type="button" data-copy="newkey">${IC.copy}Copy key</button></div>
+    ${connectHelp(h, key)}
+    <label class="check ack"><input type="checkbox" id="keyack">I've copied the key somewhere safe</label>
+    <div class="acts"><button class="go primary" id="keydone" data-closedlg disabled>Done</button></div>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+}
+function harnessInfo(id: string) {
+  const h = tracker.harnesses.find((x) => x.id === id);
+  if (!h) return;
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(hName(h.id))}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p class="sub" style="margin:0 0 10px">Key ending in <code>${esc(h.keyHint)}</code> · ${h.revokedAt ? 'revoked' : h.lastSeen ? `last used ${esc(seen(h.lastSeen))}` : 'never used yet'}. This is how it was connected:</p>
+    ${connectHelp(h)}
+    <h3 style="margin:18px 0 4px">Lost the key?</h3>
+    <p class="sub" style="margin:0 0 10px">The key can't be shown again. Make a new one and connect the app again with it; the old key stops working straight away. Revoke only stops the key, for example when someone shouldn't use it anymore.</p>
+    <div class="acts"><button class="go primary" data-rotate="${esc(h.id)}">${h.revokedAt ? 'Make a new key' : 'Make a new key'}</button>${h.revokedAt ? '' : `<button class="btn danger" data-revoke="${esc(h.id)}">Revoke</button>`}</div>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
 }
@@ -780,15 +868,20 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-hinfo],[data-nick],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
     if (ds.start) { briefOpen = false; openStart(ds.start); return; }
     if (ds.sharness && start) { start.harness = ds.sharness; briefOpen = !!(document.getElementById('briefdet') as HTMLDetailsElement | null)?.open; openStart(start.id, true); return; }
     if (ds.editharness) { editHarnessDialog(ds.editharness); return; }
+    if (ds.hinfo) { harnessInfo(ds.hinfo); return; }
+    if (ds.nick) { nickDialog(ds.nick); return; }
     if (ds.stype && start) { start.type = ds.stype; briefOpen = !!(document.getElementById('briefdet') as HTMLDetailsElement | null)?.open; openStart(start.id, true); return; }
-    if ('closedlg' in ds || t.id === 'dlgscrim') { closeDialog(); return; }
+    if ('closedlg' in ds || t.id === 'dlgscrim') {
+      if (dlgLock) { toast('Copy the key first, then tick the box.'); return; }
+      closeDialog(); return;
+    }
     if ('logout' in ds) { logout(cfg); return; }
     if (ds.open) { location.hash = `item-${ds.open}`; return; }
     if (ds.view) { location.hash = ds.view; return; }
@@ -801,7 +894,7 @@ function bindEvents() {
     if ('unfocus' in ds) { focusId = null; render(); return; }
     if ('hidedone' in ds) { hideDone = !hideDone; render(); return; }
     if (ds.expand) { open.clear(); if (ds.expand === 'all') for (const i of tracker.items) if (hasKids(i)) open.add(i.id); render(); return; }
-    if ('settings' in ds) { showSettings = !showSettings; render(); return; }
+    if ('settings' in ds) { showSettings = !showSettings; render(); if (showSettings) document.getElementById('fsettings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if ('edit' in ds && drawerId) { editing = true; drawer(drawerId); return; }
     if ('cancel' in ds && drawerId) { editing = false; drawer(drawerId); return; }
     if ('close' in ds || t.id === 'scrim') { closeDrawer(); return; }
@@ -874,7 +967,7 @@ function bindEvents() {
     if (ds.rotate) {
       const id = ds.rotate;
       confirmDialog(`New key for ${hName(id)}?`, 'The old key stops working straight away.', 'Make new key', async () => {
-        try { const r = await api.call<{ key: string }>('POST', `/harnesses/${encodeURIComponent(id)}/rotate`); await reload(); render(); showKey(`New key for ${hName(id)}`, r.key); }
+        try { const r = await api.call<{ key: string }>('POST', `/harnesses/${encodeURIComponent(id)}/rotate`); await reload(); render(); showKey(`New key for ${hName(id)}`, r.key, tracker.harnesses.find((x) => x.id === id)); }
         catch (err) { toast(err instanceof Error ? err.message : 'Could not rotate.'); }
       });
       return;
@@ -932,6 +1025,12 @@ function bindEvents() {
         await reload(); render(); showKey(`Key for ${hName(r.harness.id)}`, r.key, r.harness);
       } catch (err) { toast(err instanceof Error ? err.message : 'Could not add.'); }
     }
+    if (form.id === 'nickform') {
+      const email = form.dataset.email!, nickname = String(new FormData(form).get('nickname') ?? '').trim();
+      closeDialog();
+      await write(() => api.call('PUT', `/users/${encodeURIComponent(email)}/nickname`, { nickname }), 'Name saved.');
+      return;
+    }
     if (form.id === 'editharnessform') {
       const f = new FormData(form);
       const body = { owner: String(f.get('owner') ?? ''), name: String(f.get('name') ?? '').trim(), context: String(f.get('context') ?? ''),
@@ -942,6 +1041,7 @@ function bindEvents() {
   });
   document.addEventListener('change', async (e) => {
     const t = e.target as HTMLInputElement, ds = t.dataset;
+    if (t.id === 'keyack') { dlgLock = !t.checked; ($('keydone') as HTMLButtonElement).disabled = !t.checked; return; }
     if (t.name === 'preset' && t.closest('#harnessform')) {
       const custom = !t.value, box = document.querySelector<HTMLElement>('#harnessform .custom')!;
       box.hidden = !custom;
@@ -976,7 +1076,7 @@ function bindEvents() {
     const t = e.target as HTMLElement;
     if (t.id === 'commentin' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ($('commentform') as HTMLFormElement).requestSubmit(); return; }
     if (e.key !== 'Escape') return;
-    if ($('dlg').classList.contains('on')) { closeDialog(); return; }
+    if ($('dlg').classList.contains('on')) { if (!dlgLock) closeDialog(); return; }
     if (document.body.classList.contains('open')) closeDrawer();
   });
   window.addEventListener('hashchange', () => { if (tracker) route(); });

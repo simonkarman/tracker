@@ -30,6 +30,7 @@ import { CognitoPeople, checkEmail, type People } from './users.ts';
  *   GET    /api/users                            everyone who can sign in
  *   POST   /api/users                            { email } -> invites them; Cognito emails a temporary password
  *   POST   /api/users/{email}/resend             sends the invite again
+ *   PUT    /api/users/{email}/nickname           { nickname } -> the name the app shows; empty clears it
  */
 type Res = APIGatewayProxyStructuredResultV2;
 const json = (statusCode: number, body: unknown): Res => ({ statusCode, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -154,6 +155,17 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           return json(200, await people().list());
         case 'POST /users':
           return json(201, await people().invite(checkEmail(body.email)));
+        case 'PUT /users/:id/nickname': {
+          const email = checkEmail(parts[1]);
+          const nick = String(body.nickname ?? '').trim();
+          if (nick.length > 40) throw new UserError('Keep a nickname under 40 characters.');
+          const cur = await store.loadTracker(trackerId);
+          const { weeks: _w, harnesses: _h, items: _i, ...settings } = cur;
+          const nicknames = { ...(settings.nicknames ?? {}) };
+          if (nick) nicknames[email] = nick; else delete nicknames[email];
+          await store.putSettings({ ...settings, nicknames });
+          return json(200, { email, nickname: nick || undefined });
+        }
         case 'POST /users/:id/resend':
           return json(200, await people().resend(checkEmail(parts[1])));
         default:

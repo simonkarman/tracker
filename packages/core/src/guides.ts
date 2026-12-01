@@ -130,7 +130,8 @@ The brief is built fresh for every session, in this order:
    its status, and the outcome of each done sibling.
 7. Read first: the links of every parent and of the item itself.
 8. The item: title, status, earlier sessions, description (the expected outcome), context, the actual
-   outcome so far if any, subtasks.
+   outcome so far if any, subtasks (or, in a planning chat, what is under it), what needs it.
+9. Earlier chats on the item that have a link, and its latest comments.
 
 Context adds up from top to bottom. A destination is taken from the nearest level that sets one.
 Use \`get_item\` for anything else, such as outcomes of other items or comments.
