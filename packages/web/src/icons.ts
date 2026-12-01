@@ -12,7 +12,9 @@ export const IC: Record<string, string> = {
   play: SV('<path d="M5 3.5v9l7-4.5z" fill="currentColor"/>'),
   ordered: SV('<path d="M7 4h7M7 8h7M7 12h7"/><path d="M2.5 3.3h1v2.4M2.4 7.4h1.6l-1.6 2.3h1.6" stroke-width="1.1"/>'),
   warn: SV('<path d="M8 2.5 14 13H2z"/><path d="M8 7v2.5M8 11.3v.2"/>'),
-  gear: SV('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>'),
+  // Gear after Lucide's "settings" (ISC licence), drawn on a 24 grid.
+  gear: SV('<g transform="scale(.6667)" stroke-width="2.25"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></g>'),
+  dots: SV('<circle cx="3.5" cy="8" r=".9" fill="currentColor"/><circle cx="8" cy="8" r=".9" fill="currentColor"/><circle cx="12.5" cy="8" r=".9" fill="currentColor"/>'),
   search: SV('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
   info: SV('<circle cx="8" cy="8" r="6"/><path d="M8 7.3v3.7M8 5h.01" stroke-width="1.8"/>'),
   lv_saga: SV('<path d="M8 2.5 13.5 5 8 7.5 2.5 5z"/><path d="M2.5 8 8 10.5 13.5 8M2.5 11 8 13.5 13.5 11"/>'),

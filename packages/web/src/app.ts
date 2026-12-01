@@ -260,14 +260,19 @@ function treeHtml() {
   treeRows(null, 0, rows, rel);
   return rows.join('') || '<p class="empty">No items yet. Add an epic to start.</p>';
 }
+/** On a phone the filter and fold buttons sit behind one button, so the tree starts right below the search. */
+let boardTools = false;
 function vBoard() {
   const f = focusId ? v.get(focusId) : undefined;
-  return `<div class="bar-top boardbar">
+  return `<div class="bar-top boardbar${boardTools ? ' tools' : ''}">
       <label class="search">${IC.search}<input id="boardsearch" type="search" placeholder="Search titles" autocomplete="off" value="${esc(boardQuery)}" aria-label="Search titles"><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}F</kbd></label>
       <span class="sp"></span>
-      <button class="pill" data-hidedone aria-pressed="${hideDone}">Hide done</button>
-      <span class="pillgroup" role="group" aria-label="Fold"><button class="pill" data-expand="all">Expand all</button><button class="pill" data-expand="none">Collapse all</button><button class="pill" data-expand="reset" title="Show what is in progress, fold the rest">Reset</button></span>
-      <button class="pill" data-addroot>${IC.plus}Epic</button></div>
+      <button class="pill toolsbtn${hideDone ? ' filtered' : ''}" data-boardtools aria-expanded="${boardTools}" aria-label="Filter and fold">${IC.dots}</button>
+      <span class="boardtools">
+        <button class="pill" data-hidedone aria-pressed="${hideDone}">Hide done</button>
+        <span class="pillgroup" role="group" aria-label="Fold"><button class="pill" data-expand="all">Expand all</button><button class="pill" data-expand="none">Collapse all</button><button class="pill" data-expand="reset" title="Show what is in progress, fold the rest">Reset</button></span>
+      </span>
+      <button class="pill addepic" data-addroot aria-label="Add an epic">${IC.plus}<span>Epic</span></button></div>
     ${f ? `<div class="focusbar"><b>${esc(f.title)}</b><span><i class="sw d"></i>waits on<i class="sw n"></i>needed by</span><span class="sp"></span><button class="btn" data-unfocus>Clear</button></div>` : ''}
     <div class="tree" id="tree" role="tree">${treeHtml()}</div>
     <div class="legend">${(['done', 'doing', 'ready', 'wait'] as Kind[]).map((k) => `<span><span class="st ${k}">${IC[k]}</span>${KIND[k]}</span>`).join('')}<span>${IC.in}waits on</span><span>${IC.out}needed by</span><span>${IC.ordered}ordered</span></div>`;
@@ -797,6 +802,16 @@ function launchValue(h: Harness, prompt: string): string {
   if (h.launch.kind === 'url') return h.launch.template.replace('{prompt}', encodeURIComponent(prompt));
   return h.launch.template.replace('{prompt}', prompt.replace(/[\\"$`]/g, (c) => `\\${c}`));
 }
+/** Android apps that open these web addresses; Chrome stays in the browser for a plain link, so we ask for the app. */
+const ANDROID_APPS: Record<string, string> = { 'claude.ai': 'com.anthropic.claude' };
+function appHref(url: string): string {
+  if (!/Android/i.test(navigator.userAgent)) return url;
+  try {
+    const u = new URL(url), pkg = ANDROID_APPS[u.host];
+    if (!pkg || u.protocol !== 'https:') return url;
+    return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=https;package=${pkg};S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  } catch { return url; }
+}
 function openStart(id: string, keep = false) {
   const i = v.get(id)!;
   const plan = isPlanLevel(i.level);
@@ -819,7 +834,7 @@ function openStart(id: string, keep = false) {
     ${choices.length > 1 ? `<div class="pills" style="margin:12px 0 0" aria-label="Harness">${choices.map((x) => `<button class="pill" data-sharness="${esc(x.id)}" aria-pressed="${x.id === h?.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}
     <div class="pills" style="margin:8px 0 0" aria-label="Session type">${tracker.sessionTypes.map((t) => `<button class="pill" data-stype="${esc(t.id)}" aria-pressed="${start!.type === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
     <div class="prompt" id="launch-text">${esc(isUrl ? prompt : value)}</div>
-    <div class="acts">${h && isUrl ? `<a class="go primary" href="${esc(value)}" target="_blank" rel="noopener">${IC.play}Open ${esc(h.name)}</a><button class="btn" data-copy="launch-text">Copy prompt</button>` : `<button class="go primary" data-copy="launch-text">${IC.play}${h ? 'Copy command' : 'Copy prompt'}</button>`}</div>
+    <div class="acts">${h && isUrl ? `<a class="go primary" href="${esc(appHref(value))}" target="_blank" rel="noopener" data-launchcopy="launch-text">${IC.play}Open ${esc(h.name)}</a><button class="btn" data-copy="launch-text">Copy prompt</button>` : `<button class="go primary" data-copy="launch-text">${IC.play}${h ? 'Copy command' : 'Copy prompt'}</button>`}</div>
     <p class="sub" style="font-size:13px;margin:10px 0 0">${plan ? `The chat is logged on this ${esc(i.level)} as a planning session. Its status stays as it is.` : 'The task is marked in progress when the agent calls start_session.'}</p>
     <details${briefOpen ? ' open' : ''} id="briefdet"><summary>What the agent gets</summary><pre class="brief">${esc(buildBrief(v, i, { sessionType: start.type, harnessId: h?.id }))}</pre></details>`;
   $('dlg').classList.add('on');
@@ -1138,10 +1153,13 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
+    if ('boardtools' in ds) { boardTools = !boardTools; t.closest('.boardbar')?.classList.toggle('tools', boardTools); t.setAttribute('aria-expanded', String(boardTools)); return; }
+    // The link opens the harness; the prompt also goes on the clipboard, for when the app opens without it.
+    if (ds.launchcopy) { const txt = document.getElementById(ds.launchcopy)?.textContent ?? ''; navigator.clipboard?.writeText(txt).catch(() => {}); return; }
     if (ds.start) { briefOpen = false; openStart(ds.start); return; }
     if (ds.sharness && start) { start.harness = ds.sharness; briefOpen = !!(document.getElementById('briefdet') as HTMLDetailsElement | null)?.open; openStart(start.id, true); return; }
     if (ds.editharness) { editHarnessDialog(ds.editharness); return; }

@@ -110,7 +110,7 @@ ol.q{margin:0;padding-left:20px;font-size:15px}ol.q li{margin:0 0 8px}
 .go{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:0 12px;height:34px;cursor:pointer;font-size:13px;font-weight:600;flex:none}
 .go:hover{border-color:var(--green);color:var(--green)}
 .go.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);height:44px;padding:0 18px;font-size:15px;text-decoration:none}
-.dlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--bg);border-radius:14px;z-index:12;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.25);display:none}
+.dlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(460px,calc(100vw - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;background:var(--bg);border-radius:14px;z-index:12;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.25);display:none}
 .dlg.on{display:block}
 .dlgscrim{position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:11;display:none}.dlgscrim.on{display:block}
 .dlg h2{font-size:20px;color:var(--ink);margin:0 0 4px;font-weight:700}
@@ -423,6 +423,25 @@ a.go.sm,a.btn.sm{min-height:32px;padding:4px 12px;font-size:13px;text-decoration
 .search input{flex:1;min-width:0;border:0;background:none;font:inherit;color:var(--ink);outline:none;height:100%}
 .search kbd{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 @media(max-width:560px){.search kbd{display:none}}
+/* The page behind a dialog, or behind the item panel when it covers the page, does not scroll. */
+html:has(.dlg.on){overflow:hidden}
+@media(max-width:999px){html:has(body.open){overflow:hidden}}
+@media(min-width:1000px){html:has(body.open:not(.split)){overflow:hidden}}
+.drawer{overscroll-behavior:contain}
+.boardtools{display:contents}
+.toolsbtn{display:none;position:relative}
+.toolsbtn[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.toolsbtn.filtered::after{content:"";position:absolute;top:4px;right:4px;border:2px solid var(--bg);width:7px;height:7px;border-radius:50%;background:var(--green)}
+@media(max-width:600px){
+  .boardbar{flex-wrap:wrap}
+  .boardbar .search{flex:1 1 0;min-width:0;max-width:none}
+  .boardbar .sp{display:none}
+  .toolsbtn{display:inline-flex;order:2;width:40px;height:40px;padding:0;justify-content:center}
+  .addepic{order:3;width:40px;height:40px;padding:0;justify-content:center}
+  .addepic span{display:none}
+  .boardtools{display:none;order:4;flex-basis:100%;gap:6px;flex-wrap:wrap}
+  .boardbar.tools .boardtools{display:flex}
+}
 .pillgroup{display:inline-flex;gap:0}
 .pillgroup .pill{border-radius:0;margin-left:-1px}
 .pillgroup .pill:first-child{border-radius:999px 0 0 999px;margin-left:0}
