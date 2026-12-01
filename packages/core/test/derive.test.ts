@@ -71,3 +71,10 @@ test('progress counts units of work, or a unit\'s subtasks', () => {
   assert.deepEqual(v.progress(v.get('t-1')!), { done: 1, total: 2 });
   assert.deepEqual(v.progress(v.get('t-3')!), { done: 0, total: 0 });
 });
+
+test('more to come keeps progress below 100%', () => {
+  const v = new TrackerView(tracker(items.map((i) =>
+    i.id === 'f-ald' ? { ...i, moreToCome: true } : i.id === 't-1' || i.id === 't-2' ? { ...i, status: 'done' as const } : i)), '2026-11-28');
+  assert.deepEqual(v.progress(v.get('f-ald')!), { done: 2, total: 3 });
+  assert.deepEqual(v.progress(v.get('e-story')!), { done: 2, total: 4 });
+});

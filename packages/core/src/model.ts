@@ -70,6 +70,7 @@ export interface Item {
   parentId: ItemId | null;   // null for sagas, or epics without a saga
   position: number;          // place among its siblings
   childOrder: 'ordered' | 'unordered'; // ordered: each child waits for the one before it
+  moreToCome?: boolean;      // more children are expected later; shown as a placeholder child, never done
 
   // Work state
   status: Status;

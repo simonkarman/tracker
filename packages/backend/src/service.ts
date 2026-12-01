@@ -12,7 +12,7 @@ export const RESTORE_HOURS = 48;
 /** Fields that can be changed with update_item / PATCH. Everything else is managed by the tracker. */
 export const EDITABLE = [
   'title', 'description', 'context', 'outcome', 'status', 'labels', 'estimate', 'planned', 'sessionType',
-  'harness', 'harnessSettings', 'childOrder', 'links', 'color', 'parentId', 'position', 'actual',
+  'harness', 'harnessSettings', 'childOrder', 'moreToCome', 'links', 'color', 'parentId', 'position', 'actual',
 ] as const;
 export type ItemPatch = Partial<Pick<Item, (typeof EDITABLE)[number]>>;
 
@@ -234,6 +234,9 @@ export function checkLink(raw: string): string {
 function applyPatch(item: Item, patch: ItemPatch, today: string) {
   const before = item.status;
   Object.assign(item, patch);
+  if (item.moreToCome && item.level === 'subtask') throw new UserError('A subtask has no children, so nothing more can come.');
+  // Done means nothing more is coming.
+  if (!item.moreToCome || (patch.status === 'done' && patch.moreToCome === undefined)) delete item.moreToCome;
   if (patch.status && patch.status !== before && patch.actual === undefined) {
     if (patch.status === 'in_progress') item.actual = { ...item.actual, start: item.actual.start ?? today };
     if (patch.status === 'done') item.actual = { start: item.actual.start ?? today, end: today };

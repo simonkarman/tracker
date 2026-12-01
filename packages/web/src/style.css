@@ -337,3 +337,11 @@ a.go.sm,a.btn.sm{min-height:32px;padding:4px 12px;font-size:13px;text-decoration
 .idchip:hover{color:var(--ink);border-color:var(--ink)}
 .idchip .icon{width:12px;height:12px}
 .go.primary.sm{height:32px;padding:0 12px;font-size:13px}
+
+/* ---------- more to come ---------- */
+.tr.more{color:var(--mute);font-style:italic;font-weight:400;border-bottom-style:dashed}
+.tr.more .tn{cursor:default;padding:8px 0}
+.st.more{color:var(--mute)}
+.moreli{color:var(--mute);font-style:italic;display:flex;align-items:center;gap:8px}
+.form label.check{display:flex;flex-direction:row;align-items:center;gap:10px;font-weight:500;cursor:pointer}
+.form label.check input{width:18px;height:18px;min-height:0;margin:0;accent-color:var(--green)}

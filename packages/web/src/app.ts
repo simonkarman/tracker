@@ -155,8 +155,18 @@ function vReady() {
 }
 
 /* ---------- board ---------- */
+const hasKids = (i: Item) => v.children(i.id).length > 0 || !!i.moreToCome;
+/** The placeholder child of an item that expects more children later. */
+function moreRow(p: Item, d: number) {
+  const nx = NEXT_LEVEL[p.level] ?? 'item';
+  return `<div class="tr more ${esc(nx)}" style="--d:${d}" role="treeitem" aria-level="${d + 1}">
+    <span class="chev none" aria-hidden="true">${IC.chev}</span><span class="st more">${IC.more}</span>
+    <span class="tn">More ${esc(nx)}s to come</span>
+    <button class="add" data-nomore="${esc(p.id)}" aria-label="Nothing more to come in ${esc(p.title)}" title="Nothing more to come">${IC.x}</button>
+    <button class="add" data-add="${esc(p.id)}" aria-label="Add ${esc(nx)}" title="Add ${esc(nx)}">${IC.plus}</button></div>`;
+}
 function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } | null) {
-  const has = v.children(i.id).length > 0;
+  const has = hasKids(i);
   const p = i.parentId ? v.get(i.parentId) : undefined;
   const num = p && p.childOrder === 'ordered' && i.level !== 'subtask' ? v.work(p.id).indexOf(i) + 1 : null;
   const nd = i.dependsOn.length, nn = v.dependents(i.id).length;
@@ -177,7 +187,7 @@ function treeRows(pid: string | null, d: number, out: string[], rel: { dep: Set<
   for (const c of v.children(pid)) {
     if (hideDone && c.status === 'done') continue;
     out.push(trow(c, d, rel));
-    if (open.has(c.id)) treeRows(c.id, d + 1, out, rel);
+    if (open.has(c.id)) { treeRows(c.id, d + 1, out, rel); if (c.moreToCome) out.push(moreRow(c, d + 1)); }
   }
 }
 function vBoard() {
@@ -393,7 +403,7 @@ function drawer(id: string) {
     <div class="sec"><div class="sech"><h3>Waits on</h3><button class="btn sm" data-deps="${esc(i.id)}">${IC.in}${i.dependsOn.length ? 'Change' : 'Add'}</button></div>
       ${b.length ? `<ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>` : '<p class="sub" style="margin:0">Nothing. Ready as soon as it is next.</p>'}</div>
     ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
-    ${st.length ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}</ul></div>` : ''}
+    ${st.length || i.moreToCome ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}${i.moreToCome && i.level === 'task' ? `<li class="moreli"><span class="st more">${IC.more}</span>More subtasks to come</li>` : ''}</ul></div>` : ''}
     ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
     ${i.sessions.length ? `<div class="sec"><h3>Sessions</h3><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
     <div class="sec"><h3>Comments</h3>
@@ -413,12 +423,12 @@ function drawer(id: string) {
 }
 function editForm(i: Item) {
   const opt = (val: string, label: string, cur?: string) => `<option value="${esc(val)}"${cur === val ? ' selected' : ''}>${esc(label)}</option>`;
-  const hasKids = v.children(i.id).length > 0 || i.level === 'feature' || i.level === 'epic';
+  const kids = v.children(i.id).length > 0 || i.level === 'feature' || i.level === 'epic';
   return `<form class="form" id="editform">
     <label>Title<input name="title" value="${esc(i.title)}" required maxlength="80"></label>
     <div class="row2">
       ${i.level === 'task' ? `<label>Session type<select name="sessionType">${opt('', '—', i.sessionType ?? '')}${tracker.sessionTypes.map((t) => opt(t.id, t.name, i.sessionType)).join('')}</select></label>` : ''}
-      ${hasKids ? `<label>Children<select name="childOrder">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select></label>` : ''}
+      ${kids ? `<label>Children<select name="childOrder">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select></label>` : ''}
       ${i.level !== 'subtask' ? `<label>Harness<select name="harness">${opt('', 'Inherit', i.harness ?? '')}${tracker.harnesses.map((h: Harness) => opt(h.id, h.name, i.harness)).join('')}</select></label>` : ''}
     </div>
     ${i.level !== 'subtask' ? `<div class="row2">${tracker.sessionTypes.map((t) => `<label>Estimate: ${esc(t.name.toLowerCase())}<input name="est-${esc(t.id)}" type="number" min="0" value="${i.estimate?.[t.id] ?? ''}"></label>`).join('')}</div>
@@ -428,6 +438,7 @@ function editForm(i: Item) {
     ${i.level !== 'subtask' ? `<label>Context for everything below<textarea name="context">${esc(i.context ?? '')}</textarea></label>` : ''}
     <label>Outcome<textarea name="outcome">${esc(i.outcome ?? '')}</textarea></label>
     <label>Labels (comma separated)<input name="labels" value="${esc(i.labels.join(', '))}"></label>
+    ${NEXT_LEVEL[i.level] && i.status !== 'done' ? `<label class="check"><input type="checkbox" name="moreToCome"${i.moreToCome ? ' checked' : ''}>More ${esc(NEXT_LEVEL[i.level]!)}s to come later</label>` : ''}
     <div class="acts2"><button class="go primary" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div>
   </form>`;
 }
@@ -438,6 +449,7 @@ function readForm(i: Item): Partial<Item> {
     labels: (s('labels') ?? '').split(',').map((x) => x.trim()).filter(Boolean) };
   if (f.has('sessionType')) out.sessionType = s('sessionType') || undefined;
   if (f.has('childOrder')) out.childOrder = s('childOrder') as Item['childOrder'];
+  if (NEXT_LEVEL[i.level] && i.status !== 'done') out.moreToCome = f.get('moreToCome') === 'on';
   if (f.has('harness')) out.harness = s('harness') || undefined;
   if (f.has('context')) out.context = s('context') || undefined;
   if (f.has('pstart')) {
@@ -681,7 +693,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-rotate],[data-revoke],[data-edit],[data-cancel],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -699,13 +711,18 @@ function bindEvents() {
     if (ds.focus) { focusId = focusId === ds.focus ? null : ds.focus; render(); return; }
     if ('unfocus' in ds) { focusId = null; render(); return; }
     if ('hidedone' in ds) { hideDone = !hideDone; render(); return; }
-    if (ds.expand) { open.clear(); if (ds.expand === 'all') for (const i of tracker.items) if (v.children(i.id).length) open.add(i.id); render(); return; }
+    if (ds.expand) { open.clear(); if (ds.expand === 'all') for (const i of tracker.items) if (hasKids(i)) open.add(i.id); render(); return; }
     if ('settings' in ds) { showSettings = !showSettings; render(); return; }
     if ('edit' in ds && drawerId) { editing = true; drawer(drawerId); return; }
     if ('cancel' in ds && drawerId) { editing = false; drawer(drawerId); return; }
     if ('close' in ds || t.id === 'scrim') { closeDrawer(); return; }
     if (ds.deps) { depDialog(ds.deps); return; }
     if (ds.slink) { linkDialog(ds.slink); return; }
+    if (ds.nomore) {
+      const p = v.get(ds.nomore);
+      if (p) await write(() => api.call('PATCH', `/items/${encodeURIComponent(p.id)}`, { fields: { moreToCome: false }, expectedVersion: p.version }), `Nothing more to come in ${p.title}.`);
+      return;
+    }
     if ('unlink' in ds) { const f = $('linkform') as HTMLFormElement; await saveLink(f.dataset.sid!, ''); return; }
     if (ds.copyid) {
       try { await navigator.clipboard.writeText(ds.copyid); toast(`Copied ${ds.copyid}.`); } catch { toast('Copy is not allowed here.'); }

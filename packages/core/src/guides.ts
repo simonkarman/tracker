@@ -135,6 +135,7 @@ Use \`get_item\` for anything else, such as outcomes of other items or comments.
 - \`id\`: set by the tracker. Prefix shows the level (e for epic, f for feature, t for task, s for subtask, g for saga).
 - \`level\`, \`parentId\`, \`position\`: place in the tree. Set when created; change only when the owner asks.
 - \`childOrder\`: \`ordered\` means each child waits for the one before it; \`unordered\` means any order.
+- \`moreToCome\`: \`true\` when more children are expected later that nobody has written down yet. It keeps the item from looking finished. Set it when the owner says there is more; it is cleared when the item is done.
 - \`status\`: \`todo\`, \`in_progress\`, \`done\`. Set by the owner, or by you after their go.
 - \`dependsOn\`: items that must be done first. Change with \`add_dependency\` / \`remove_dependency\`.
 - \`harness\`: which harness does this work. Usually on an epic or feature; inherited below.

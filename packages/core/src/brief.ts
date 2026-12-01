@@ -1,6 +1,7 @@
 import type { Item } from './model.ts';
 import type { TrackerView } from './derive.ts';
 import { FRAMEWORK } from './guides.ts';
+import { NEXT_LEVEL } from './ids.ts';
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -71,6 +72,7 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
         L.push(pre + s.title + (s === item ? `: this ${item.level}` :
           ` (${s.id}, ${v.statusWord(s)})` + (s.status === 'done' && s.outcome ? `: ${s.outcome}` : '')));
       });
+      if (a.moreToCome) L.push(`${a.childOrder === 'ordered' ? '…' : '-'} more to come, not written down yet`);
     }
   }
 
@@ -82,6 +84,7 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
     item.description || '(no description yet)');
   if (item.context) L.push(item.context);
   if (subs.length) { L.push('Subtasks:'); subs.forEach((s, n) => L.push(`${n + 1}. ${s.title} (${s.id}, ${v.statusWord(s)})`)); }
+  if (item.moreToCome) L.push(`More ${NEXT_LEVEL[item.level] ?? 'item'}s are expected here later that aren't written down yet.`);
   const waits = v.blockers(item);
   if (waits.length) L.push('Note: this item still waits on ' + waits.map((b) => `${v.get(b.id)?.title} (${b.id}, ${b.reason})`).join(', ') + '.');
 

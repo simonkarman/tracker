@@ -78,6 +78,11 @@ test('a full session through the tools', async () => {
 
   const sub = JSON.parse((await call(h, 'create_item', { parentId: t1.created, level: 'subtask', fields: { title: 'Retell the story' } })).text);
   assert.ok(sub.created.startsWith('s-'));
+  assert.equal((await call(h, 'update_item', { id: sub.created, fields: { moreToCome: true } })).isError, true);
+  await call(h, 'update_item', { id: feat.created, fields: { moreToCome: true } });
+  assert.equal(JSON.parse((await call(h, 'get_item', { id: feat.created })).text).moreToCome, true);
+  await call(h, 'update_item', { id: feat.created, fields: { status: 'done' } });
+  assert.equal(JSON.parse((await call(h, 'get_item', { id: feat.created })).text).moreToCome, undefined);
 
   const item = JSON.parse((await call(h, 'get_item', { id: t1.created })).text);
   assert.equal(item.status, 'in_progress');
