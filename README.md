@@ -6,6 +6,8 @@ out what is ready, forecasts dates from session estimates, and gives every sessi
 the context it needs.
 
 The first tracker is **KMR** (the Kimora cube). Live at https://tracker.aws.karman.dev.
+Each deployment is one file in `infra/deployments/` (see [Another deployment](#another-deployment)); nothing else
+in the code knows a host name. The title shown in the app is set in **Settings > General**.
 
 ## Layout
 
@@ -20,6 +22,8 @@ The first tracker is **KMR** (the Kimora cube). Live at https://tracker.aws.karm
 
 ## Architecture
 
+The KMR deployment, with its names (another deployment has its own prefix and address):
+
 ```
 tracker.aws.karman.dev -> CloudFront (tracker-web)
   /         -> S3 tracker-web-343891447419 (web app)
@@ -30,7 +34,7 @@ every night 02:00 UTC: rule tracker-nightly-backup -> Lambda tracker-backup
   -> s3://tracker-backups-343891447419/tracker-data/<yyyy-mm-dd>.json.gz (kept 365 days)
 ```
 
-- Every AWS resource with a name is called `tracker-*`; construct ids are UpperCamelCase.
+- Every AWS resource with a name is called `<prefix>-*` (`tracker-*` for KMR); construct ids are UpperCamelCase.
 - No CDK custom resources: the certificate ARN goes from `tracker-certificate` to `tracker` through the deploy script.
 - MCP runs stateless over Streamable HTTP: one JSON-RPC message per POST, a JSON answer, no SSE.
 - Harness keys are stored only as a SHA-256 hash. Each harness has its own key, so every change shows who made it.
@@ -55,7 +59,7 @@ every night 02:00 UTC: rule tracker-nightly-backup -> Lambda tracker-backup
    AWS_REGION=eu-west-1 npm run seed
    ```
 
-After that, add other people from **Access > People** in the web app. Everyone in the user pool can sign in
+After that, add other people from **Settings > Access** in the web app. Everyone in the user pool can sign in
 and works in the same tracker. Cognito sends the invite with its default sender, which allows 50 emails a day.
 
 ## Deploy from GitHub Actions
@@ -70,8 +74,21 @@ npx cdk deploy GithubStack                                   # creates the provi
 npx cdk deploy GithubStack -c githubOidcProviderArn=<arn>    # or: reuse the provider that exists
 ```
 
+The workflow deploys the `kmr` deployment (`DEPLOYMENT: kmr` in `deploy.yml`).
 The role can only be assumed from `main` of `simonkarman/tracker`. GitHub identifies the repo by its immutable ids (`repo:simonkarman@3499833/tracker@1475928121:ref:refs/heads/main`, set in `infra/lib/config.ts`), because repos created after 15 July 2026 use that format. It deploys through the CDK bootstrap
-roles and may also read stack outputs, upload the web app and invalidate CloudFront.
+roles and may also read stack outputs, upload the web app and invalidate CloudFront, for every deployment
+in `infra/deployments/` in its account (redeploy `GithubStack` by hand after adding one).
+
+## Another deployment
+
+1. Copy `infra/deployments/kmr.json` to `infra/deployments/<name>.json` and change it: the web address
+   (`domainName`, inside the hosted zone `zoneName` / `hostedZoneId`), a `prefix` for all AWS names that is
+   unique in the account, the `trackerId`, and a `cognitoDomainPrefix` that is unique in the region.
+2. Deploy it: `DEPLOYMENT=<name> npm run deploy` (bootstrap the account first if it is a new one).
+3. Create your login with the `admin-create-user` command above, using the new `UserPoolId`.
+4. Sign in. The first sign-in creates the tracker with starter settings; set its title in **Settings > General**.
+
+To deploy it from GitHub Actions too, add a job or a matrix entry with its `DEPLOYMENT` (and role, if it is in another account).
 
 ## Deleting and restoring
 

@@ -5,7 +5,7 @@ import type { Construct } from 'constructs';
 import { config, domainName, n } from './config.ts';
 
 /**
- * Stack "tracker-certificate" in us-east-1: the TLS certificate CloudFront needs.
+ * Stack "<prefix>-certificate" in us-east-1: the TLS certificate CloudFront needs.
  * Its ARN is passed to the main stack by the deploy script, so no cross-region
  * custom resources (with generated names) are needed.
  */

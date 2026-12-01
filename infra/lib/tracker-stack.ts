@@ -21,14 +21,15 @@ import { AaaaRecord, ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-r
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
 import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
-import { config, domainName, n } from './config.ts';
+import { config, domainName, n, recordName, repo } from './config.ts';
 
 export interface TrackerStackProps extends StackProps { certificateArn: string }
 
 const root = path.resolve(import.meta.dirname, '../..');
 
 /**
- * Stack "tracker" in eu-west-1. Every AWS resource that has a name gets an explicit "tracker-*" name.
+ * Stack "<prefix>" (e.g. "tracker") for one deployment. Every AWS resource that has a name gets an explicit "<prefix>-*" name.
+ * Below with the KMR deployment's names.
  *
  *   tracker.aws.karman.dev  ->  CloudFront
  *     /         -> S3 (the web app)
@@ -80,8 +81,8 @@ export class TrackerStack extends Stack {
       oAuth: {
         flows: { authorizationCodeGrant: true },
         scopes: [OAuthScope.OPENID, OAuthScope.EMAIL, OAuthScope.PROFILE],
-        callbackUrls: [webUrl, `${config.localDevOrigin}/`],
-        logoutUrls: [webUrl, `${config.localDevOrigin}/`],
+        callbackUrls: [webUrl, `${repo.localDevOrigin}/`],
+        logoutUrls: [webUrl, `${repo.localDevOrigin}/`],
       },
       accessTokenValidity: Duration.hours(1),
       idTokenValidity: Duration.hours(1),
@@ -166,7 +167,7 @@ export class TrackerStack extends Stack {
       apiName: n('http-api'),
       createDefaultStage: false,
       corsPreflight: {
-        allowOrigins: [config.localDevOrigin],
+        allowOrigins: [repo.localDevOrigin],
         allowHeaders: ['authorization', 'content-type'],
         allowMethods: [CorsHttpMethod.ANY],
         maxAge: Duration.hours(1),
@@ -226,8 +227,8 @@ export class TrackerStack extends Stack {
 
     const zone = HostedZone.fromHostedZoneAttributes(this, 'HostedZone', { hostedZoneId: config.hostedZoneId, zoneName: config.zoneName });
     const target = RecordTarget.fromAlias(new CloudFrontTarget(distribution));
-    new ARecord(this, 'AliasRecord', { zone, recordName: config.subdomain, target });
-    new AaaaRecord(this, 'AliasRecordIpv6', { zone, recordName: config.subdomain, target });
+    new ARecord(this, 'AliasRecord', { zone, recordName, target });
+    new AaaaRecord(this, 'AliasRecordIpv6', { zone, recordName, target });
 
     // ---------- outputs (read by scripts/deploy.sh) ----------
     new CfnOutput(this, 'Url', { value: webUrl });

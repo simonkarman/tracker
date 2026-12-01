@@ -3,6 +3,8 @@
  * Safe to run again: existing settings are kept and existing harnesses are skipped
  * (pass --rotate <harnessId> to give one a new key).
  *
+ * Only for KMR: a new deployment needs no seed, as the first person to sign in gets a tracker with starter settings.
+ *
  *   AWS_PROFILE=... AWS_REGION=eu-west-1 npm run seed
  */
 import type { HarnessRecord, TrackerSettings } from '@tracker/core';

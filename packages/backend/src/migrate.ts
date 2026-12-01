@@ -1,5 +1,5 @@
-import type { Item } from '@tracker/core';
-import { harnessOnly, isLegacy, legacyKey, type Store } from './store/store.ts';
+import type { Item, TrackerSettings } from '@tracker/core';
+import { NotFound, harnessOnly, isLegacy, legacyKey, type Store } from './store/store.ts';
 
 /**
  * Harnesses used to hold one key each, with an owner. Now a harness is the app (Claude, Codex)
@@ -55,11 +55,30 @@ export async function migrateHarnesses(store: Store, trackerId: string): Promise
   return true;
 }
 
+/** The settings a new deployment starts with; the title and the rest can be changed in the web app. */
+export const starterSettings = (trackerId: string, owner: string): TrackerSettings => ({
+  id: trackerId,
+  name: 'Tracker',
+  owner,
+  description: '',
+  sessionTypes: [{ id: 'desk', name: 'Desk', minutes: 120, icon: 'desk', note: 'At the computer', style: 'Text, about two hours.' }],
+  defaultCapacity: { desk: 2 },
+});
+
+/** A new deployment has no tracker yet: the first person to sign in gets one with starter settings. */
+export async function ensureTracker(store: Store, trackerId: string, owner: string) {
+  try { await store.loadTracker(trackerId); return false; }
+  catch (e) { if (!(e instanceof NotFound)) throw e; }
+  await store.putSettings(starterSettings(trackerId, owner));
+  return true;
+}
+
 const done = new WeakMap<Store, Set<string>>();
-/** Runs the migration once per store and tracker, so once per Lambda container. */
-export async function ensureMigrated(store: Store, trackerId: string) {
+/** Creates the tracker if needed and runs the migration, once per store and tracker, so once per Lambda container. */
+export async function ensureMigrated(store: Store, trackerId: string, owner?: string) {
   const set = done.get(store) ?? new Set<string>();
   if (set.has(trackerId)) return;
+  if (owner) await ensureTracker(store, trackerId, owner);
   await migrateHarnesses(store, trackerId);
   set.add(trackerId);
   done.set(store, set);

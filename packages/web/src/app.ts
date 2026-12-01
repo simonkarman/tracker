@@ -8,11 +8,11 @@ import { currentEmail, logout, type WebConfig } from './auth.ts';
 import { IC } from './icons.ts';
 
 /* ---------- state ---------- */
-type View = 'ready' | 'board' | 'timeline' | 'access' | 'guides' | 'backups';
+type View = 'ready' | 'board' | 'timeline' | 'general' | 'access' | 'guides' | 'backups';
 type Person = { email: string; status: 'invited' | 'active' | 'other'; createdAt?: string };
-const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'guides', 'backups'];
+const VIEWS: View[] = ['ready', 'board', 'timeline', 'general', 'access', 'guides', 'backups'];
 /** Pages under the menu, shown with their own bar so it is clear you are in the settings. */
-const SETTINGS: View[] = ['access', 'guides', 'backups'];
+const SETTINGS: View[] = ['general', 'access', 'guides', 'backups'];
 type BackupInfo = { name: string; kind: 'nightly' | 'manual' | 'before-restore'; createdAt: string; size: number };
 const KIND = { done: 'Done', doing: 'In progress', ready: 'Ready', wait: 'Waiting' } as const;
 const STATUS = { todo: 'To do', in_progress: 'In progress', done: 'Done' } as const;
@@ -384,6 +384,18 @@ async function loadPeople() {
   try { people = await api.call<Person[]>('GET', '/users'); } catch (e) { people = []; toast(e instanceof Error ? e.message : 'Could not load people.'); }
   if (view === 'access') render();
 }
+/** General settings: for now only the title of this tracker. */
+function vGeneral() {
+  return `<div class="access general"><section>
+      <h2>General</h2>
+      <p class="sub lead">Everyone who can sign in can change these.</p>
+      <form class="form" id="generalform">
+        <label>Title<input name="name" required maxlength="60" autocomplete="off" value="${esc(tracker.name)}"></label>
+        <p class="sub hint">Shown at the top of every page, in the browser tab, and at the start of every brief a harness reads.</p>
+        <div class="acts2"><button class="go primary" type="submit">Save</button></div>
+      </form>
+    </section></div>`;
+}
 const seen = (iso?: string) => iso ? fmt(iso.slice(0, 10), iso.slice(0, 4) !== today().slice(0, 4)) : 'Never used';
 function vAccess() {
   if (!people) void loadPeople();
@@ -526,7 +538,7 @@ async function restore(deletionId: string) {
   render();
 }
 /** The settings page you were on last, so the Settings tab takes you back to it. */
-let lastSettings: View = 'access';
+let lastSettings: View = 'general';
 function settingsNav() {
   const set = SETTINGS.includes(view);
   if (set) lastSettings = view;
@@ -977,9 +989,9 @@ function keyInfo(hid: string, kid: string) {
 }
 /* ---------- routing ---------- */
 function render() {
-  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, guides: vGuides, backups: vBackups };
+  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, general: vGeneral, access: vAccess, guides: vGuides, backups: vBackups };
   $('main').innerHTML = fns[view]();
-  for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#stabs button,#menu button[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
+  for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#stabs button')) b.setAttribute('aria-current', String(b.dataset.view === view));
   settingsNav();
   measureHeader();
   if (view === 'timeline') drawTimeline();
@@ -1318,6 +1330,12 @@ function bindEvents() {
         if (user === '-') { closeDialog(); await reload(); render(); toast(`Added ${h.name}. Give people a key when they need one.`); }
         else await makeKey(h, user || undefined);
       } catch (err) { toast(err instanceof Error ? err.message : 'Could not add.'); }
+    }
+    if (form.id === 'generalform') {
+      const name = String(new FormData(form).get('name') ?? '').trim();
+      if (!name || name === tracker.name) return;
+      await write(() => api.call('PUT', '/settings', { name }), 'Title saved.');
+      return;
     }
     if (form.id === 'nickform') {
       const email = form.dataset.email!, nickname = String(new FormData(form).get('nickname') ?? '').trim();

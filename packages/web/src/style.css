@@ -223,6 +223,8 @@ details summary{cursor:pointer;font-size:14px;font-weight:600;min-height:36px;di
 
 /* ---------- access ---------- */
 .access{display:grid;gap:34px;max-width:880px}
+.general .form{max-width:480px}
+.general .hint{margin:-4px 0 4px}
 .access h2{font-size:18px;color:var(--ink);font-weight:700}
 .lead{font-size:14px;margin:-4px 0 12px;max-width:60ch}
 .lead code,.md code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);border-radius:5px;padding:1px 5px}
@@ -513,3 +515,4 @@ body.insettings header{background:var(--soft)}
 .stabs .sback{border-right:1px solid var(--line);margin-right:6px;border-bottom-color:transparent}
 .settab{margin-left:auto;display:inline-flex;align-items:center;gap:6px}
 .settab .icon{width:16px;height:16px}
+@media(max-width:480px){.stabs .sbl{display:none}.stabs .sback{padding:12px 12px 12px 4px;margin-right:2px}.stabs button{padding:12px 8px}}

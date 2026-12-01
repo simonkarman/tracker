@@ -1,0 +1,11 @@
+{
+  "$comment": "The KMR tracker for the Kimora cube.",
+  "account": "343891447419",
+  "region": "eu-west-1",
+  "domainName": "tracker.aws.karman.dev",
+  "hostedZoneId": "Z04126372F0B9TB37900L",
+  "zoneName": "aws.karman.dev",
+  "prefix": "tracker",
+  "trackerId": "kmr",
+  "cognitoDomainPrefix": "tracker-simonkarman"
+}

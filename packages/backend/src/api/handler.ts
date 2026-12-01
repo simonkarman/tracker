@@ -71,7 +71,7 @@ let defaultStore: Store | undefined;
 let defaultPeople: People | undefined;
 let defaultBackups: Backups | undefined;
 
-export function createHandler(getStore: () => Store, trackerId = process.env.TRACKER_ID ?? 'kmr', getPeople?: () => People, getBackups?: () => Backups) {
+export function createHandler(getStore: () => Store, trackerId = process.env.TRACKER_ID ?? 'tracker', getPeople?: () => People, getBackups?: () => Backups) {
   return async (event: APIGatewayProxyEventV2): Promise<Res> => {
     const store = getStore();
     const method = event.requestContext.http.method;
@@ -81,9 +81,9 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
       try { body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body); }
       catch { return json(400, { error: 'Body is not valid JSON.' }); }
     }
-    await ensureMigrated(store, trackerId);
     const claims = (event.requestContext as { authorizer?: { jwt?: { claims?: Record<string, unknown> } } }).authorizer?.jwt?.claims;
     const email = typeof claims?.email === 'string' ? claims.email.toLowerCase() : undefined;
+    await ensureMigrated(store, trackerId, email);
     const svc = new TrackerService(store, trackerId, email ?? 'simon');
     const people = () => { if (!getPeople) throw new Error('No user pool configured'); return getPeople(); };
     const backups = () => { if (!getBackups) throw new Error('No backup bucket configured'); return getBackups(); };
