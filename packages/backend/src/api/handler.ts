@@ -125,6 +125,8 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           const cur = await store.loadTracker(trackerId);
           const { weeks: _w, harnesses: _h, items: _i, ...settings } = cur;
           const next: TrackerSettings = { ...settings, ...(body as Partial<TrackerSettings>), id: trackerId };
+          // A field set to null is cleared.
+          for (const [k, val] of Object.entries(next)) if (val === null) delete (next as unknown as Record<string, unknown>)[k];
           await store.putSettings(next);
           return json(200, next);
         }

@@ -26,6 +26,7 @@
           <button class="x" id="menubtn" data-menu aria-haspopup="true" aria-expanded="false" aria-label="Menu"></button>
           <span class="menu" id="menu" role="menu">
             <span class="menuwho" id="menuwho"></span>
+            <button role="menuitem" data-settingstab class="app-only hidden" id="menusettings"></button>
             <button role="menuitem" data-theme-toggle id="themeitem"></button>
             <a role="menuitem" class="menulink" id="repolink" href="https://github.com/simonkarman/tracker" target="_blank" rel="noopener"></a>
             <button role="menuitem" data-logout class="app-only hidden">Sign out</button>
@@ -37,7 +38,7 @@
       <button data-view="board">Board</button>
       <button data-view="ready">Ready</button>
       <button data-view="timeline">Timeline</button>
-      <button class="settab" data-settingstab aria-label="Settings"><span id="settabicon"></span>Settings</button>
+      <button class="settab" data-settingstab aria-label="Settings" title="Settings"><span id="settabicon"></span></button>
     </nav>
     <nav id="stabs" aria-label="Settings" class="hidden stabs" hidden>
       <button class="sback" data-view="board" aria-label="Back to the board">‹<span class="sbl"> Back</span></button>

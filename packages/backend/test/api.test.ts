@@ -16,6 +16,11 @@ test('web api: a new deployment gets a tracker on the first sign-in, and its tit
   assert.equal(first.status, 200);
   assert.equal(first.body.tracker.name, 'Tracker');
   assert.equal(first.body.tracker.owner, 'ann@example.com');
-  assert.equal((await call('PUT', '/settings', { name: 'Other project' })).status, 200);
-  assert.equal((await store.loadTracker('other')).name, 'Other project');
+  assert.equal(first.body.tracker.setup, 'pending');
+  const lines = [{ id: 'l-1', date: '2027-03-01', name: 'Release', emoji: '🚀' }];
+  assert.equal((await call('PUT', '/settings', { name: 'Other project', lines, setup: null })).status, 200);
+  const t = await store.loadTracker('other');
+  assert.equal(t.name, 'Other project');
+  assert.deepEqual(t.lines, lines);
+  assert.equal('setup' in t, false);
 });

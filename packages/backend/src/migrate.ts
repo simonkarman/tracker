@@ -60,6 +60,7 @@ export const starterSettings = (trackerId: string, owner: string): TrackerSettin
   id: trackerId,
   name: 'Tracker',
   owner,
+  setup: 'pending',
   description: '',
   sessionTypes: [{ id: 'desk', name: 'Desk', minutes: 120, icon: 'desk', note: 'At the computer', style: 'Text, about two hours.' }],
   defaultCapacity: { desk: 2 },

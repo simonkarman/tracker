@@ -234,6 +234,7 @@ export interface Tracker {
   owner: string;             // single user for now
   nicknames?: Record<string, string>; // email -> name shown in the app, e.g. { "mail@x.nl": "Simon" }
   lines?: TimelineLine[];    // named moments drawn on the timeline
+  setup?: 'pending';         // a new tracker: the first visitor gives it a title and its first moments
   sessionTypes: SessionType[];
   defaultCapacity: Sessions; // e.g. { car: 6, desk: 2 } per week
   weeks: WeekCapacity[];

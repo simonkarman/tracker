@@ -57,6 +57,7 @@ export async function startApp(config: WebConfig) {
   $('tabs').classList.remove('hidden');
   $('stabs').classList.remove('hidden');
   $('settabicon').innerHTML = IC.gear;
+  $('menusettings').innerHTML = `${IC.gear}<span>Settings</span>`;
   for (const el of document.querySelectorAll('.app-only')) el.classList.remove('hidden');
   route();
 }
@@ -384,6 +385,28 @@ async function loadPeople() {
   try { people = await api.call<Person[]>('GET', '/users'); } catch (e) { people = []; toast(e instanceof Error ? e.message : 'Could not load people.'); }
   if (view === 'access') render();
 }
+/* ---------- first visit ---------- */
+const momentRow = (m: { emoji?: string; name?: string; date?: string } = {}) => `<div class="mrow">
+    <input name="emoji" maxlength="8" value="${esc(m.emoji ?? '📍')}" aria-label="Emoji">
+    <input name="mname" maxlength="60" value="${esc(m.name ?? '')}" placeholder="Name" aria-label="Name">
+    <input name="mdate" type="date" value="${esc(m.date ?? '')}" aria-label="Date">
+    <button class="x" type="button" data-rmmoment aria-label="Remove this moment">${IC.x}</button></div>`;
+/** A new tracker asks its first visitor for a title and, if they like, the dates that matter. */
+function vSetup() {
+  return `<section class="setup-page">
+    <h2>Welcome to your new tracker</h2>
+    <p class="sub lead">Give it a name, and if you like, the dates that matter. You can change both later: the title in Settings, the moments on the timeline.</p>
+    <form class="form" id="setupform">
+      <label>Title<input name="name" required maxlength="60" autocomplete="off" placeholder="My project"></label>
+      <fieldset><legend>Moments on the timeline <span class="sub">(optional)</span></legend>
+        <p class="sub" style="margin:0">Each shows as a line on the timeline, such as the release you are working towards.</p>
+        <div id="moments">${momentRow({ emoji: '🚀', name: 'Release' })}</div>
+        <button class="btn sm" type="button" data-addmoment>${IC.plus}Moment</button>
+      </fieldset>
+      <div class="acts2"><span class="sp"></span><button class="go primary" type="submit">Start</button></div>
+    </form></section>`;
+}
+
 /** General settings: for now only the title of this tracker. */
 function vGeneral() {
   return `<div class="access general"><section>
@@ -1002,6 +1025,8 @@ function render() {
   }
 }
 function route() {
+  document.body.classList.toggle('setup', tracker.setup === 'pending');
+  if (tracker.setup === 'pending') { $('main').innerHTML = vSetup(); (document.querySelector('#setupform input[name=name]') as HTMLInputElement).focus(); return; }
   const h = location.hash.slice(1);
   if (h.startsWith('item-') && v.get(h.slice(5))) {
     if (!$('main').innerHTML) render();
@@ -1096,7 +1121,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -1138,6 +1163,8 @@ function bindEvents() {
       });
       return;
     }
+    if ('addmoment' in ds) { $('moments').insertAdjacentHTML('beforeend', momentRow()); ($('moments').lastElementChild!.querySelector('input[name=mname]') as HTMLInputElement).focus(); return; }
+    if ('rmmoment' in ds) { t.closest('.mrow')?.remove(); return; }
     if ('settingstab' in ds) { location.hash = lastSettings; return; }
     if ('backupnow' in ds) {
       toast('Making a backup…');
@@ -1330,6 +1357,17 @@ function bindEvents() {
         if (user === '-') { closeDialog(); await reload(); render(); toast(`Added ${h.name}. Give people a key when they need one.`); }
         else await makeKey(h, user || undefined);
       } catch (err) { toast(err instanceof Error ? err.message : 'Could not add.'); }
+    }
+    if (form.id === 'setupform') {
+      const f = new FormData(form), names = f.getAll('mname'), dates = f.getAll('mdate'), emojis = f.getAll('emoji');
+      const name = String(f.get('name') ?? '').trim();
+      if (!name) return;
+      const lines = names.map((nm, i) => ({ id: `l-${Date.now().toString(36)}${i}`, name: String(nm).trim(), date: String(dates[i] ?? ''), emoji: String(emojis[i] ?? '').trim() || undefined }))
+        .filter((l) => l.name && /^\d{4}-\d{2}-\d{2}$/.test(l.date)).sort((a, b) => a.date.localeCompare(b.date));
+      await write(() => api.call('PUT', '/settings', { name, lines: [...(tracker.lines ?? []), ...lines], setup: null }), 'Your tracker is ready.');
+      location.hash = 'board';
+      route();
+      return;
     }
     if (form.id === 'generalform') {
       const name = String(new FormData(form).get('name') ?? '').trim();

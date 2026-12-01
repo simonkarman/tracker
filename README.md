@@ -86,7 +86,7 @@ in `infra/deployments/` in its account (redeploy `GithubStack` by hand after add
    unique in the account, the `trackerId`, and a `cognitoDomainPrefix` that is unique in the region.
 2. Deploy it: `DEPLOYMENT=<name> npm run deploy` (bootstrap the account first if it is a new one).
 3. Create your login with the `admin-create-user` command above, using the new `UserPoolId`.
-4. Sign in. The first sign-in creates the tracker with starter settings; set its title in **Settings > General**.
+4. Sign in. The first sign-in creates the tracker and asks for its title and, if you like, dates for the timeline (such as a release).
 
 To deploy it from GitHub Actions too, add a job or a matrix entry with its `DEPLOYMENT` (and role, if it is in another account).
 
