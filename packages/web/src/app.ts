@@ -56,6 +56,7 @@ export async function startApp(config: WebConfig) {
   defaultOpen();
   $('tabs').classList.remove('hidden');
   $('stabs').classList.remove('hidden');
+  $('settabicon').innerHTML = IC.gear;
   for (const el of document.querySelectorAll('.app-only')) el.classList.remove('hidden');
   route();
 }
@@ -524,8 +525,11 @@ async function restore(deletionId: string) {
   await reload();
   render();
 }
+/** The settings page you were on last, so the Settings tab takes you back to it. */
+let lastSettings: View = 'access';
 function settingsNav() {
   const set = SETTINGS.includes(view);
+  if (set) lastSettings = view;
   $('tabs').hidden = set;
   $('stabs').hidden = !set;
   document.body.classList.toggle('insettings', set);
@@ -1080,7 +1084,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -1122,6 +1126,7 @@ function bindEvents() {
       });
       return;
     }
+    if ('settingstab' in ds) { location.hash = lastSettings; return; }
     if ('backupnow' in ds) {
       toast('Making a backup…');
       try { await api.call('POST', '/backups'); toast('Backup made.'); } catch (err) { toast(err instanceof Error ? err.message : 'Could not back up.'); }

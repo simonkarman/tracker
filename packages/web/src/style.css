@@ -485,7 +485,6 @@ a.go.sm,a.btn.sm{min-height:32px;padding:4px 12px;font-size:13px;text-decoration
 nav[hidden]{display:none}
 .stabs{align-items:center}
 .stabs .sback{color:var(--ink);font-weight:600;padding-left:4px}
-.stabs .slabel{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mute);border-left:1px solid var(--line);padding:4px 10px 4px 12px;margin-left:2px}
 body.insettings header{background:var(--soft)}
 
 /* ---------- backups ---------- */
@@ -510,3 +509,7 @@ body.insettings header{background:var(--soft)}
   body.open.split main{max-width:none;margin:0;padding-right:calc(min(520px,42vw) + max(2vw,16px))}
   body.open.split .hw{max-width:none;margin:0}
 }
+
+.stabs .sback{border-right:1px solid var(--line);margin-right:6px;border-bottom-color:transparent}
+.settab{margin-left:auto;display:inline-flex;align-items:center;gap:6px}
+.settab .icon{width:16px;height:16px}

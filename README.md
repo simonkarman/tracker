@@ -76,7 +76,7 @@ roles and may also read stack outputs, upload the web app and invalidate CloudFr
 ## Deleting and restoring
 
 Deleting an item also deletes everything under it. For 48 hours the deletion can be undone as a whole,
-from Backups & restore in the web app's menu or with the MCP tools `list_deleted` and `restore_deleted`.
+from Settings > Backups in the web app or with the MCP tools `list_deleted` and `restore_deleted`.
 Restoring also puts back the dependencies other items had on it. Deleted items are kept as
 `DELETED#<id>` records; DynamoDB's TTL (`expiresAt`) removes them after 48 hours. A deletion whose
 parent was deleted later can only come back after that parent is restored.
@@ -84,8 +84,8 @@ parent was deleted later can only come back after that parent is restored.
 ## Backups
 
 Every night `tracker-backup` writes the whole table as one gzipped JSON file to
-`s3://tracker-backups-343891447419/tracker-data/<date>.json.gz`. Backups & restore in the web app's
-menu lists them and can make one now, download one as JSON, restore one from S3 or from a downloaded
+`s3://tracker-backups-343891447419/tracker-data/<date>.json.gz`. Settings > Backups in the web app
+lists them and can make one now, download one as JSON, restore one from S3 or from a downloaded
 file, and delete one. A restore there puts back the tracker's settings, items, weeks and recently
 deleted items, removes records made since, and leaves harnesses and keys alone. It first makes a
 `-before-restore` backup, so it can be undone.
