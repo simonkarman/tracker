@@ -27,7 +27,7 @@ const settings: TrackerSettings = {
   defaultCapacity: { car: 6, desk: 2 },
 };
 
-const harnesses: Omit<HarnessRecord, 'keyHash' | 'keyHint' | 'createdAt'>[] = [
+const harnesses: Omit<HarnessRecord, 'createdAt'>[] = [
   { trackerId: TRACKER_ID, id: 'claude', name: 'Claude', launch: { kind: 'url', template: 'https://claude.ai/new?q={prompt}' },
     destination: 'Claude project "KMR - Kimora Cube Design"', context: 'KMR docs are Claude Docs in this project. Read and edit them with the Claude Docs tools.' },
   { trackerId: TRACKER_ID, id: 'claude-code', name: 'Claude Code', launch: { kind: 'command', template: 'claude "{prompt}"' },
@@ -50,8 +50,11 @@ async function main() {
     const cur = existing.find((x) => x.id === h.id);
     if (cur && rotate !== h.id) { console.log(`Harness ${h.id} exists; skipped.`); continue; }
     const k = newKey();
-    await store.putHarness({ ...(cur ?? h), keyHash: k.keyHash, keyHint: k.keyHint, createdAt: cur?.createdAt ?? new Date().toISOString().slice(0, 10), revokedAt: undefined });
-    console.log(`${cur ? 'Rotated' : 'Created'} harness ${h.id}. Key (shown once): ${k.key}`);
+    const today = new Date().toISOString().slice(0, 10);
+    if (!cur) await store.putHarness({ ...h, createdAt: today });
+    // A shared key; give people their own keys in the web app under Access.
+    await store.putKey({ trackerId: TRACKER_ID, harnessId: h.id, id: `k-seed-${Date.now().toString(36)}`, keyHash: k.keyHash, keyHint: k.keyHint, createdAt: today });
+    console.log(`${cur ? 'New key for' : 'Created'} harness ${h.id}. Key (shown once): ${k.key}`);
   }
 }
 

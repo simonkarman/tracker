@@ -21,6 +21,10 @@ const nowIso = () => new Date().toISOString();
 /** Write logic shared by the MCP server and the web API, so both follow the same rules. */
 export class TrackerService {
   constructor(readonly store: Store, readonly trackerId: string, readonly author: Author, readonly today = todayIso()) {}
+  /** The harness making changes, when the author is one ('claude' or 'claude:lisa@x.nl'). */
+  get harnessId(): string | undefined { return this.author.includes('@') && !this.author.includes(':') ? undefined : this.author.split(':')[0]; }
+  /** The person whose key the harness uses. */
+  get user(): string | undefined { return this.author.includes(':') ? this.author.slice(this.author.indexOf(':') + 1) : undefined; }
 
   async view(): Promise<TrackerView> {
     return new TrackerView(await this.store.loadTracker(this.trackerId), this.today);
@@ -102,7 +106,18 @@ export class TrackerService {
     const cur = this.must(v, id);
     if (!body.trim()) throw new UserError('A comment needs text.');
     const next = structuredClone(cur);
-    next.comments.push({ id: `c${cur.comments.length + 1}`, author: this.author, at: nowIso(), body: body.trim() });
+    const n = Math.max(0, ...cur.comments.map((c) => Number(c.id.slice(1)) || 0)) + 1;
+    next.comments.push({ id: `c${n}`, author: this.author, at: nowIso(), body: body.trim() });
+    next.version = cur.version + 1;
+    return this.save(next, cur.version);
+  }
+
+  async deleteComment(id: string, commentId: string): Promise<Item> {
+    const v = await this.view();
+    const cur = this.must(v, id);
+    if (!cur.comments.some((c) => c.id === commentId)) throw new UserError(`No comment ${commentId} on ${cur.title}.`);
+    const next = structuredClone(cur);
+    next.comments = next.comments.filter((c) => c.id !== commentId);
     next.version = cur.version + 1;
     return this.save(next, cur.version);
   }
@@ -188,7 +203,7 @@ export class TrackerService {
     if (!type || !v.tracker.sessionTypes.some((t) => t.id === type)) throw new UserError(`Unknown session type ${sessionType}.`);
     const next = structuredClone(cur);
     const sid = makeSessionId(id, cur.sessions.length + 1);
-    next.sessions.push({ id: sid, harness: this.author, type, startedAt: nowIso(), ...(link ? { url: link } : {}), ...(plan ? { kind: 'plan' as const } : {}) });
+    next.sessions.push({ id: sid, harness: this.harnessId ?? this.author, ...(this.user ? { user: this.user } : {}), type, startedAt: nowIso(), ...(link ? { url: link } : {}), ...(plan ? { kind: 'plan' as const } : {}) });
     // A planning chat leaves the status alone; working on a task puts it in progress.
     if (!plan && next.status === 'todo') { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
     next.version = cur.version + 1;
@@ -239,6 +254,8 @@ export function checkLink(raw: string): string {
 function applyPatch(item: Item, patch: ItemPatch, today: string) {
   const before = item.status;
   Object.assign(item, patch);
+  // null clears a field, e.g. { harness: null } to inherit the harness again.
+  for (const [k, val] of Object.entries(patch)) if (val === null && k !== 'parentId') delete (item as unknown as Record<string, unknown>)[k];
   if (item.moreToCome && item.level === 'subtask') throw new UserError('A subtask has no children, so nothing more can come.');
   // Done means nothing more is coming.
   if (!item.moreToCome || (patch.status === 'done' && patch.moreToCome === undefined)) delete item.moreToCome;

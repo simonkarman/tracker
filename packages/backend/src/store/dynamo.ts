@@ -1,16 +1,17 @@
 import { DynamoDBClient, ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import type { DeletedEntry, HarnessRecord, Item, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
-import { NotFound, VersionConflict, publicHarness, type Store } from './store.ts';
+import type { DeletedEntry, HarnessKeyRecord, HarnessRecord, Item, LegacyHarnessRecord, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
+import { NotFound, VersionConflict, isLegacy, legacyKey, publicHarnesses, type Store } from './store.ts';
 
 /**
  * Single-table layout (table "tracker-data"):
  *   pk = TRACKER#<trackerId>
- *   sk = SETTINGS | ITEM#<itemId> | WEEK#<yyyy-mm-dd> | HARNESS#<harnessId>
+ *   sk = SETTINGS | ITEM#<itemId> | WEEK#<yyyy-mm-dd> | HARNESS#<harnessId> | KEY#<harnessId>#<keyId>
  *        | DELETED#<deletionId> (entry) | DELETED#<deletionId>#ITEM#<itemId> (copies of deleted items)
  *   expiresAt = epoch seconds; deleted records only. DynamoDB's TTL removes them after 48 hours.
  *   data = the record itself; version = item version (items only)
- *   gsi1pk = KEY#<sha256 of the harness key>, gsi1sk = HARNESS (harnesses only; index "tracker-key-index")
+ *   gsi1pk = KEY#<sha256 of the key>, gsi1sk = KEY (keys; index "tracker-key-index").
+ *   Older harness records hold a key themselves, with gsi1sk = HARNESS, until migrateHarnesses moves it.
  */
 export class DynamoStore implements Store {
   private readonly doc: DynamoDBDocumentClient;
@@ -40,7 +41,7 @@ export class DynamoStore implements Store {
     return {
       ...settings,
       weeks: of<WeekCapacity>('WEEK#'),
-      harnesses: of<HarnessRecord>('HARNESS#').map(publicHarness),
+      harnesses: publicHarnesses(of<HarnessRecord | LegacyHarnessRecord>('HARNESS#'), of<HarnessKeyRecord>('KEY#')),
       items: of<Item>('ITEM#'),
     };
   }
@@ -150,28 +151,59 @@ export class DynamoStore implements Store {
       TableName: this.table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :h)',
       ExpressionAttributeValues: { ':pk': `TRACKER#${trackerId}`, ':h': 'HARNESS#' },
     }));
-    return (r.Items ?? []).map((i) => i.data as HarnessRecord);
+    return (r.Items ?? []).map((i) => i.data as HarnessRecord | LegacyHarnessRecord);
   }
 
   async putHarness(h: HarnessRecord) {
+    // A harness record holds no key, so it has no gsi1pk: older records lose theirs when rewritten.
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `TRACKER#${h.trackerId}`, sk: `HARNESS#${h.id}`, data: h } }));
+  }
+
+  async deleteHarness(trackerId: string, harnessId: string) {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `TRACKER#${trackerId}`, sk: `HARNESS#${harnessId}` } }));
+  }
+
+  async listKeys(trackerId: string) {
+    return (await this.queryPrefix(trackerId, 'KEY#')).map((r) => r.data as HarnessKeyRecord);
+  }
+
+  async putKey(k: HarnessKeyRecord) {
     await this.doc.send(new PutCommand({
       TableName: this.table,
-      Item: { pk: `TRACKER#${h.trackerId}`, sk: `HARNESS#${h.id}`, gsi1pk: `KEY#${h.keyHash}`, gsi1sk: 'HARNESS', data: h },
+      Item: { pk: `TRACKER#${k.trackerId}`, sk: `KEY#${k.harnessId}#${k.id}`, gsi1pk: `KEY#${k.keyHash}`, gsi1sk: 'KEY', data: k },
     }));
   }
 
-  async findHarnessByKeyHash(keyHash: string) {
+  async deleteKey(trackerId: string, harnessId: string, keyId: string) {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `TRACKER#${trackerId}`, sk: `KEY#${harnessId}#${keyId}` } }));
+  }
+
+  async findKeyByHash(keyHash: string) {
     const r = await this.doc.send(new QueryCommand({
       TableName: this.table, IndexName: 'tracker-key-index', KeyConditionExpression: 'gsi1pk = :k',
-      ExpressionAttributeValues: { ':k': `KEY#${keyHash}` }, Limit: 1,
+      ExpressionAttributeValues: { ':k': `KEY#${keyHash}` },
     }));
-    return r.Items?.[0]?.data as HarnessRecord | undefined;
+    const rows = r.Items ?? [];
+    const key = rows.find((x) => String(x.sk).startsWith('KEY#'));
+    if (key) return key.data as HarnessKeyRecord;
+    const old = rows.find((x) => String(x.sk).startsWith('HARNESS#'))?.data as LegacyHarnessRecord | undefined;
+    return old && isLegacy(old) ? legacyKey(old) : undefined;
   }
 
-  async touchHarness(trackerId: string, harnessId: string, at: string) {
+  async touchKey(k: HarnessKeyRecord, at: string) {
+    const sk = k.id === `k-${k.harnessId}` ? undefined : `KEY#${k.harnessId}#${k.id}`;
     await this.doc.send(new UpdateCommand({
-      TableName: this.table, Key: { pk: `TRACKER#${trackerId}`, sk: `HARNESS#${harnessId}` },
-      UpdateExpression: 'SET #d.lastSeen = :at', ExpressionAttributeNames: { '#d': 'data' }, ExpressionAttributeValues: { ':at': at },
-    }));
+      TableName: this.table, Key: { pk: `TRACKER#${k.trackerId}`, sk: sk ?? `HARNESS#${k.harnessId}` },
+      UpdateExpression: 'SET #d.lastSeen = :at', ConditionExpression: 'attribute_exists(pk)',
+      ExpressionAttributeNames: { '#d': 'data' }, ExpressionAttributeValues: { ':at': at },
+    })).catch(async (e) => {
+      // A migrated key keeps its id, so try the key record before giving up.
+      if (sk || !(e instanceof ConditionalCheckFailedException)) throw e;
+      await this.doc.send(new UpdateCommand({
+        TableName: this.table, Key: { pk: `TRACKER#${k.trackerId}`, sk: `KEY#${k.harnessId}#${k.id}` },
+        UpdateExpression: 'SET #d.lastSeen = :at', ConditionExpression: 'attribute_exists(pk)',
+        ExpressionAttributeNames: { '#d': 'data' }, ExpressionAttributeValues: { ':at': at },
+      }));
+    });
   }
 }

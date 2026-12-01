@@ -5,6 +5,7 @@ import { DynamoStore } from '../store/dynamo.ts';
 import { VersionConflict, type Store } from '../store/store.ts';
 import { TrackerService, UserError } from '../service.ts';
 import { TOOLS } from './tools.ts';
+import { ensureMigrated } from '../migrate.ts';
 
 /**
  * MCP over Streamable HTTP, stateless: every POST carries one JSON-RPC message and gets a JSON
@@ -33,13 +34,14 @@ export function createHandler(getStore: () => Store) {
 
     const store = getStore();
     const key = bearer(event.headers);
-    const harness = key ? await store.findHarnessByKeyHash(hashKey(key)) : undefined;
-    if (!harness || harness.revokedAt) {
+    const found = key ? await store.findKeyByHash(hashKey(key)) : undefined;
+    if (!found || found.revokedAt) {
       return reply(401, err(null, -32001, 'Missing or invalid key. Send "Authorization: Bearer <harness key>".'), { 'www-authenticate': 'Bearer' });
     }
+    await ensureMigrated(store, found.trackerId);
     const now = new Date().toISOString();
-    if (!harness.lastSeen || Date.parse(now) - Date.parse(harness.lastSeen) > 15 * 60_000) {
-      await store.touchHarness(harness.trackerId, harness.id, now).catch(() => undefined);
+    if (!found.lastSeen || Date.parse(now) - Date.parse(found.lastSeen) > 15 * 60_000) {
+      await store.touchKey(found, now).catch(() => undefined);
     }
 
     let body: unknown;
@@ -50,7 +52,8 @@ export function createHandler(getStore: () => Store) {
       return reply(400, err(null, -32700, 'Parse error'));
     }
 
-    const svc = new TrackerService(store, harness.trackerId, harness.id);
+    // Changes are recorded as '<harness>:<person>', so the tracker shows whose key did what.
+    const svc = new TrackerService(store, found.trackerId, found.user ? `${found.harnessId}:${found.user}` : found.harnessId);
     const handleOne = async (msg: Rpc): Promise<unknown | undefined> => {
       if (msg?.jsonrpc !== '2.0' || typeof msg.method !== 'string') return msg?.id === undefined ? undefined : err(msg.id, -32600, 'Invalid request');
       if (msg.id === undefined) return undefined; // notification, e.g. notifications/initialized

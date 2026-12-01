@@ -4,6 +4,7 @@ import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { createHandler as mcpHandler } from '../src/mcp/handler.ts';
 import { createHandler as apiHandler } from '../src/api/handler.ts';
 import { MemoryStore } from '../src/store/memory.ts';
+import { TrackerService } from '../src/service.ts';
 import { hashKey } from '../src/keys.ts';
 
 const KEY = 'trk_test-key';
@@ -15,7 +16,8 @@ async function setup() {
     sessionTypes: [{ id: 'car', name: 'Car', minutes: 25, style: 'One question at a time.' }, { id: 'desk', name: 'Desk', minutes: 120, style: 'Lists are fine.' }],
     defaultCapacity: { car: 6, desk: 2 },
   });
-  await store.putHarness({ trackerId: 'kmr', id: 'claude', name: 'Claude', keyHash: hashKey(KEY), keyHint: '-key', createdAt: '2026-11-28', launch: { kind: 'url', template: '{prompt}' }, context: 'Use Claude Docs.' });
+  await store.putHarness({ trackerId: 'kmr', id: 'claude', name: 'Claude', createdAt: '2026-11-28', launch: { kind: 'url', template: '{prompt}' }, context: 'Use Claude Docs.' });
+  await store.putKey({ trackerId: 'kmr', harnessId: 'claude', id: 'k-1', user: 'simon@example.com', keyHash: hashKey(KEY), keyHint: '-key', createdAt: '2026-11-28' });
   return store;
 }
 
@@ -113,14 +115,15 @@ test('web API: tracker, items and harness keys', async () => {
   assert.equal(JSON.parse(patched.body!).version, 2);
   const conflict = await h(event('PATCH', `/api/items/${id}`, { fields: { description: 'x' }, expectedVersion: 1 }));
   assert.equal(conflict.statusCode, 409);
-  const harness = JSON.parse((await h(event('POST', '/api/harnesses', { id: 'codex', name: 'Codex', launch: { kind: 'command', template: 'codex "{prompt}"' } }))).body!);
-  assert.match(harness.key, /^trk_/);
+  await h(event('POST', '/api/harnesses', { id: 'codex', name: 'Codex', launch: { kind: 'command', template: 'codex "{prompt}"' } }));
+  const k = JSON.parse((await h(event('POST', '/api/harnesses/codex/keys', {}))).body!);
+  assert.match(k.key, /^trk_/);
   const t = JSON.parse((await h(event('GET', '/api/tracker'))).body!);
   assert.equal(t.tracker.items.length, 1);
-  assert.ok(t.tracker.harnesses.every((x: Record<string, unknown>) => !('keyHash' in x)));
-  await h(event('POST', '/api/harnesses/codex/revoke'));
+  assert.ok(t.tracker.harnesses.every((x: { keys: Record<string, unknown>[] }) => x.keys.every((y) => !('keyHash' in y))));
+  await h(event('POST', `/api/harnesses/codex/keys/${k.harnessKey.id}/revoke`));
   const m = mcpHandler(() => store);
-  assert.equal((await m(event('POST', '/mcp', rpc('ping'), harness.key))).statusCode, 401);
+  assert.equal((await m(event('POST', '/mcp', rpc('ping'), k.key))).statusCode, 401);
 });
 
 test('delete removes the item, everything under it and dependencies on them', async () => {
@@ -204,25 +207,58 @@ test('web api: invites people by email', async () => {
   assert.equal((await api(event('POST', `/api/users/${encodeURIComponent('simon@example.com')}/resend`, undefined, undefined))).statusCode, 400);
 });
 
-test('web api: harnesses get an id from their name and owner, and can be edited', async () => {
+test('web api: harnesses are apps with a key per person', async () => {
   const store = await setup();
   const api = apiHandler(() => store, 'kmr');
-  const post = async (b: unknown) => api(event('POST', '/api/harnesses', b, undefined));
-  const launch = { kind: 'url', template: 'https://claude.ai/new?q={prompt}' };
-  const a = JSON.parse((await post({ name: 'Claude', launch, preset: 'claude', owner: 'Lisa@Example.com' })).body!);
-  assert.equal(a.harness.id, 'claude-lisa');
-  assert.equal(a.harness.owner, 'lisa@example.com');
-  assert.match(a.key, /^trk_/);
-  assert.equal((await post({ name: 'Claude', launch: { kind: 'url', template: 'javascript://x{prompt}' } })).statusCode, 400);
-  assert.equal((await post({ name: 'Claude', launch: { kind: 'command', template: 'claude' } })).statusCode, 400);
-  const b = JSON.parse((await post({ name: 'Claude', launch, owner: 'lisa@example.com' })).body!);
-  assert.equal(b.harness.id, 'claude-lisa-2');
-  const put = await api(event('PUT', '/api/harnesses/claude-lisa-2', { name: 'Claude Desktop', owner: '' }, undefined));
-  assert.equal(put.statusCode, 200);
-  const h = JSON.parse(put.body!);
-  assert.equal(h.name, 'Claude Desktop');
-  assert.equal(h.owner, undefined);
-  assert.equal(h.keyHash, undefined);
+  const call2 = async (m: string, path: string, b?: unknown) => { const r = await api(event(m, `/api${path}`, b, undefined)); return { status: r.statusCode, body: JSON.parse(r.body!) }; };
+  const launch = { kind: 'command', template: 'codex "{prompt}"' };
+  const h = await call2('POST', '/harnesses', { name: 'Codex', launch, preset: 'codex' });
+  assert.equal(h.body.id, 'codex');
+  assert.equal((await call2('POST', '/harnesses', { name: 'Codex', launch: { kind: 'url', template: 'javascript://x{prompt}' } })).status, 400);
+  assert.equal((await call2('POST', '/harnesses', { name: 'Codex', launch })).body.id, 'codex-2');
+  const k1 = await call2('POST', '/harnesses/codex/keys', { user: 'Lisa@Example.com' });
+  assert.match(k1.body.key, /^trk_/);
+  assert.equal(k1.body.harnessKey.user, 'lisa@example.com');
+  const k2 = await call2('POST', '/harnesses/codex/keys', { user: 'lisa@example.com' });
+  const t = (await call2('GET', '/tracker')).body.tracker;
+  const codex = t.harnesses.find((x: { id: string }) => x.id === 'codex');
+  assert.equal(codex.keys.length, 2);
+  assert.equal(codex.keys.filter((k: { revokedAt?: string }) => !k.revokedAt).length, 1);
+  assert.equal(codex.keys.some((k: { keyHash?: string }) => k.keyHash), false);
+  // The old key no longer signs in, the new one does, and changes are recorded under Lisa.
+  const mcp = mcpHandler(() => store);
+  const as = (key: string, b: unknown) => mcp({ ...event('POST', '/mcp', b), headers: { authorization: `Bearer ${key}` } } as never);
+  assert.equal((await as(k1.body.key, rpc('ping'))).statusCode, 401);
+  const r = await as(k2.body.key, rpc('tools/call', { name: 'create_item', arguments: { parentId: null, level: 'epic', fields: { title: 'Art' } } }));
+  const id = JSON.parse(JSON.parse(r.body!).result.content[0].text).created;
+  const item = (await store.loadTracker('kmr')).items.find((i) => i.id === id)!;
+  assert.equal(item.updatedBy, 'codex:lisa@example.com');
+  assert.equal((await call2('DELETE', `/harnesses/codex/keys/${k2.body.harnessKey.id}`)).status, 400);
+  assert.equal((await call2('POST', `/harnesses/codex/keys/${k2.body.harnessKey.id}/revoke`)).status, 200);
+  assert.equal((await as(k2.body.key, rpc('ping'))).statusCode, 401);
+  assert.equal((await call2('PUT', '/harnesses/codex', { name: 'Codex app' })).body.name, 'Codex app');
+});
+
+test('older harnesses with one key each are merged into one harness per app', async () => {
+  const store = await setup();
+  const legacy = (id: string, name: string, owner: string | undefined, key: string) => ({
+    trackerId: 'kmr', id, name, preset: name === 'Claude' ? 'claude' : undefined, keyHash: hashKey(key), keyHint: key.slice(-4),
+    createdAt: '2026-11-30', launch: { kind: 'url' as const, template: 'https://claude.ai/new?q={prompt}' }, ...(owner ? { owner } : {}),
+  });
+  store.harnesses.clear();
+  store.keys.clear();
+  store.harnesses.set('kmr/claude', legacy('claude', 'Claude', 'simon@example.com', KEY));
+  store.harnesses.set('kmr/claude-lisa', legacy('claude-lisa', 'Claude', 'lisa@example.com', 'trk_lisa'));
+  const epic = { created: (await new TrackerService(store, 'kmr', 'simon').createItem(null, 'epic', { title: 'Art', harness: 'claude-lisa' })).id };
+  const h = mcpHandler(() => store);
+  assert.equal((await h(event('POST', '/mcp', rpc('ping')))).statusCode, 200);
+  const t = await store.loadTracker('kmr');
+  assert.deepEqual(t.harnesses.map((x) => x.id), ['claude']);
+  assert.deepEqual(t.harnesses[0].keys.map((k) => k.user).sort(), ['lisa@example.com', 'simon@example.com']);
+  assert.equal(t.items.find((i) => i.id === epic.created)?.harness, 'claude');
+  // Lisa's old key still works, now as her key on the Claude harness.
+  const r = await h({ ...event('POST', '/mcp', rpc('ping')), headers: { authorization: 'Bearer trk_lisa' } } as never);
+  assert.equal(r.statusCode, 200);
 });
 
 test('planning chats and defaults for new items', async () => {
@@ -233,6 +269,10 @@ test('planning chats and defaults for new items', async () => {
   const task = JSON.parse((await call(h, 'create_item', { parentId: feat.created, level: 'task', fields: { title: 'Board' } })).text);
   const get = async (id: string) => JSON.parse((await call(h, 'get_item', { id })).text);
   assert.equal((await get(epic.created)).moreToCome, true);
+  assert.equal((await get(epic.created)).parentId, null);
+  await call(h, 'update_item', { id: task.created, fields: { harness: 'claude' } });
+  await call(h, 'update_item', { id: task.created, fields: { harness: null } });
+  assert.equal((await get(task.created)).harness, undefined);
   assert.equal((await get(feat.created)).moreToCome, true);
   assert.equal((await get(task.created)).moreToCome, undefined);
   assert.match((await get(epic.created)).color, /^#[0-9a-f]{6}$/);

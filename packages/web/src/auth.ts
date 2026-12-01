@@ -37,10 +37,13 @@ async function token(cfg: WebConfig, body: Record<string, string>) {
   if (t.id_token) store.set('idtoken', t.id_token);
   if (t.refresh_token) store.set('refresh', t.refresh_token);
   store.set('expires', String(Date.now() + (t.expires_in - 60) * 1000));
-  return t.access_token;
+  return t.id_token ?? t.access_token;
 }
 
-/** Returns a valid access token, finishing a login redirect or refreshing when needed. */
+/**
+ * Returns a valid token for the API, finishing a login redirect or refreshing when needed.
+ * It is the id token: it carries the person's email, so the API records changes under their name.
+ */
 export async function getToken(cfg: WebConfig): Promise<string | undefined> {
   const code = new URLSearchParams(location.search).get('code');
   if (code) {
@@ -49,8 +52,8 @@ export async function getToken(cfg: WebConfig): Promise<string | undefined> {
     store.del('pkce');
     if (t) return t;
   }
-  const access = store.get('access');
-  if (access && Number(store.get('expires')) > Date.now()) return access;
+  const id = store.get('idtoken');
+  if (id && Number(store.get('expires')) > Date.now()) return id;
   const refresh = store.get('refresh');
   return refresh ? token(cfg, { grant_type: 'refresh_token', refresh_token: refresh }) : undefined;
 }

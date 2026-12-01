@@ -5,7 +5,7 @@ export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-/** Calls the tracker's web API with the owner's access token. */
+/** Calls the tracker's web API with the signed-in person's id token. */
 export class Api {
   constructor(private readonly cfg: WebConfig) {}
 

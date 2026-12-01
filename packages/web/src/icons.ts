@@ -13,6 +13,7 @@ export const IC: Record<string, string> = {
   ordered: SV('<path d="M7 4h7M7 8h7M7 12h7"/><path d="M2.5 3.3h1v2.4M2.4 7.4h1.6l-1.6 2.3h1.6" stroke-width="1.1"/>'),
   warn: SV('<path d="M8 2.5 14 13H2z"/><path d="M8 7v2.5M8 11.3v.2"/>'),
   gear: SV('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>'),
+  search: SV('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
   info: SV('<circle cx="8" cy="8" r="6"/><path d="M8 7.3v3.7M8 5h.01" stroke-width="1.8"/>'),
   lv_saga: SV('<path d="M8 2.5 13.5 5 8 7.5 2.5 5z"/><path d="M2.5 8 8 10.5 13.5 8M2.5 11 8 13.5 13.5 11"/>'),
   lv_epic: SV('<path d="M3.5 14V2.5"/><path d="M3.5 3h8.5l-1.8 2.8L12 8.6H3.5"/>'),

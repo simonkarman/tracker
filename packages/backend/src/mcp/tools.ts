@@ -78,7 +78,7 @@ export const TOOLS: ToolDef[] = [
     run: async (s, a) => {
       const r = await s.startSession(reqStr(a, 'itemId'), a.sessionType as string | undefined, a.url as string | undefined);
       const item = r.view.get(r.item.id)!;
-      return buildBrief(r.view, item, { sessionType: r.item.sessions.at(-1)?.type, sessionId: r.sessionId, harnessId: s.author });
+      return buildBrief(r.view, item, { sessionType: r.item.sessions.at(-1)?.type, sessionId: r.sessionId, harnessId: s.harnessId });
     },
   },
   {
@@ -101,7 +101,7 @@ export const TOOLS: ToolDef[] = [
       const v = await s.view();
       const i = v.get(reqStr(a, 'itemId'));
       if (!i) throw new UserError(`No item ${a.itemId}.`);
-      return buildBrief(v, i, { sessionType: a.sessionType as string | undefined, harnessId: s.author });
+      return buildBrief(v, i, { sessionType: a.sessionType as string | undefined, harnessId: s.harnessId });
     },
   },
   {

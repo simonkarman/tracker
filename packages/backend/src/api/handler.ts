@@ -1,14 +1,16 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
-import { FRAMEWORK, type Harness, type Level, type TrackerSettings, type WeekCapacity } from '@tracker/core';
+import { FRAMEWORK, type Harness, type HarnessKeyRecord, type HarnessRecord, type Level, type TrackerSettings, type WeekCapacity } from '@tracker/core';
+import { randomBytes } from 'node:crypto';
 import { newKey } from '../keys.ts';
 import { DynamoStore } from '../store/dynamo.ts';
-import { NotFound, VersionConflict, publicHarness, type Store } from '../store/store.ts';
+import { NotFound, VersionConflict, harnessOnly, type Store } from '../store/store.ts';
+import { ensureMigrated } from '../migrate.ts';
 import { TrackerService, UserError, type ItemPatch } from '../service.ts';
 import { CognitoPeople, checkEmail, type People } from './users.ts';
 
 /**
- * The web app's API. API Gateway has already checked the owner's Cognito token before this runs,
- * so every request here is the owner.
+ * The web app's API. API Gateway has already checked the person's Cognito id token before this runs;
+ * changes are recorded under their email.
  *
  *   GET    /api/tracker                          everything the web app shows
  *   POST   /api/items                            { parentId, level, fields }
@@ -20,12 +22,15 @@ import { CognitoPeople, checkEmail, type People } from './users.ts';
  *   POST   /api/items/{id}/dependencies          { dependsOnId }
  *   DELETE /api/items/{id}/dependencies/{dep}
  *   POST   /api/items/{id}/comments              { body }
+ *   DELETE /api/items/{id}/comments/{commentId}
  *   PUT    /api/settings                         tracker settings
  *   PUT    /api/weeks/{yyyy-mm-dd}               { sessions, note }
- *   POST   /api/harnesses                        { name, launch, owner?, preset?, context?, destination?, id? } -> key, shown once
- *   PUT    /api/harnesses/{id}                   { name?, launch?, owner?, context?, destination? }
- *   POST   /api/harnesses/{id}/rotate            -> new key, shown once
- *   POST   /api/harnesses/{id}/revoke
+ *   POST   /api/harnesses                        { name, launch, preset?, context?, destination?, id? } -> the harness
+ *   PUT    /api/harnesses/{id}                   { name?, launch?, context?, destination? }
+ *   DELETE /api/harnesses/{id}                   the harness and its keys
+ *   POST   /api/harnesses/{id}/keys              { user? } -> a new key for that person, shown once; their old key stops
+ *   POST   /api/harnesses/{id}/keys/{keyId}/revoke
+ *   DELETE /api/harnesses/{id}/keys/{keyId}      removes a revoked key from the list
  *   PUT    /api/sessions/{sessionId}/link        { url } -> sets or clears the link to the session's chat
  *   GET    /api/users                            everyone who can sign in
  *   POST   /api/users                            { email } -> invites them; Cognito emails a temporary password
@@ -43,7 +48,6 @@ function harnessFields(body: Record<string, unknown>): Partial<Harness> {
   const str = (k: string) => (typeof body[k] === 'string' ? (body[k] as string).trim() : undefined);
   if (str('name') !== undefined) out.name = str('name');
   for (const k of ['context', 'destination', 'preset'] as const) if (k in body) out[k] = str(k) || undefined;
-  if ('owner' in body) out.owner = str('owner') ? checkEmail(str('owner')) : undefined;
   if (body.launch !== undefined) {
     const l = body.launch as Harness['launch'];
     if (!l || (l.kind !== 'url' && l.kind !== 'command') || typeof l.template !== 'string' || !l.template.includes('{prompt}')) {
@@ -68,9 +72,12 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
       try { body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body); }
       catch { return json(400, { error: 'Body is not valid JSON.' }); }
     }
-    const svc = new TrackerService(store, trackerId, 'simon');
+    await ensureMigrated(store, trackerId);
+    const claims = (event.requestContext as { authorizer?: { jwt?: { claims?: Record<string, unknown> } } }).authorizer?.jwt?.claims;
+    const email = typeof claims?.email === 'string' ? claims.email.toLowerCase() : undefined;
+    const svc = new TrackerService(store, trackerId, email ?? 'simon');
     const people = () => { if (!getPeople) throw new Error('No user pool configured'); return getPeople(); };
-    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted', 'users', 'sessions'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
+    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted', 'users', 'sessions', 'keys', 'comments'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
 
     try {
       switch (route) {
@@ -94,6 +101,8 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           return json(200, await svc.addDependency(parts[1], body.dependsOnId as string));
         case 'DELETE /items/:id/dependencies/:id':
           return json(200, await svc.removeDependency(parts[1], parts[3]));
+        case 'DELETE /items/:id/comments/:id':
+          return json(200, await svc.deleteComment(parts[1], parts[3]));
         case 'POST /items/:id/comments':
           return json(200, await svc.addComment(parts[1], String(body.body ?? '')));
         case 'PUT /settings': {
@@ -119,35 +128,55 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
             if (taken.has(id)) throw new UserError(`Harness ${id} already exists.`);
           } else {
             const base = slug(h.name) || 'harness';
-            const withOwner = h.owner ? `${base}-${slug(h.owner.split('@')[0])}` : base;
-            id = [base, withOwner].find((x) => !taken.has(x)) ?? withOwner;
-            for (let n = 2; taken.has(id); n++) id = `${withOwner}-${n}`;
+            id = base;
+            for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
           }
-          const k = newKey();
-          const rec = { ...h, id, name: h.name, launch: h.launch, trackerId, keyHash: k.keyHash, keyHint: k.keyHint, createdAt: new Date().toISOString().slice(0, 10) };
+          const rec: HarnessRecord = { ...h, id, name: h.name, launch: h.launch, trackerId, createdAt: new Date().toISOString().slice(0, 10) };
           await store.putHarness(rec);
-          return json(201, { harness: publicHarness(rec), key: k.key });
+          return json(201, { ...harnessOnly(rec), keys: [] });
         }
         case 'PUT /harnesses/:id': {
           const cur = (await store.listHarnesses(trackerId)).find((x) => x.id === parts[1]);
           if (!cur) throw new NotFound(`No harness ${parts[1]}.`);
-          const next = { ...cur, ...harnessFields(body) };
+          const next: HarnessRecord = { ...harnessOnly(cur), ...harnessFields(body) };
           if (!next.name) throw new UserError('A harness needs a name.');
-          for (const k of ['owner', 'context', 'destination', 'preset'] as const) if (!next[k]) delete next[k];
+          for (const k of ['context', 'destination', 'preset'] as const) if (!next[k]) delete next[k];
           await store.putHarness(next);
-          return json(200, publicHarness(next));
+          return json(200, next);
         }
-        case 'POST /harnesses/:id/rotate':
-        case 'POST /harnesses/:id/revoke': {
-          const cur = (await store.listHarnesses(trackerId)).find((x) => x.id === parts[1]);
-          if (!cur) throw new NotFound(`No harness ${parts[1]}.`);
-          if (parts[2] === 'revoke') {
-            await store.putHarness({ ...cur, revokedAt: new Date().toISOString() });
-            return json(200, { revoked: cur.id });
+        case 'DELETE /harnesses/:id': {
+          for (const k of (await store.listKeys(trackerId)).filter((x) => x.harnessId === parts[1])) await store.deleteKey(trackerId, k.harnessId, k.id);
+          await store.deleteHarness(trackerId, parts[1]);
+          return json(200, { deleted: parts[1] });
+        }
+        case 'POST /harnesses/:id/keys': {
+          if (!(await store.listHarnesses(trackerId)).some((x) => x.id === parts[1])) throw new NotFound(`No harness ${parts[1]}.`);
+          const user = typeof body.user === 'string' && body.user.trim() ? checkEmail(body.user) : undefined;
+          const now = new Date().toISOString();
+          // One active key per person: the new key replaces theirs.
+          for (const k of (await store.listKeys(trackerId)).filter((x) => x.harnessId === parts[1] && x.user === user && !x.revokedAt)) {
+            await store.putKey({ ...k, revokedAt: now });
           }
           const k = newKey();
-          await store.putHarness({ ...cur, keyHash: k.keyHash, keyHint: k.keyHint, revokedAt: undefined });
-          return json(200, { harness: cur.id, key: k.key });
+          const rec: HarnessKeyRecord = {
+            trackerId, harnessId: parts[1], id: `k-${randomBytes(4).toString('hex')}`, keyHash: k.keyHash, keyHint: k.keyHint,
+            createdAt: now.slice(0, 10), ...(user ? { user } : {}),
+          };
+          await store.putKey(rec);
+          const { keyHash: _h, trackerId: _t, ...pub } = rec;
+          return json(201, { key: k.key, harnessKey: pub });
+        }
+        case 'POST /harnesses/:id/keys/:id/revoke':
+        case 'DELETE /harnesses/:id/keys/:id': {
+          const k = (await store.listKeys(trackerId)).find((x) => x.harnessId === parts[1] && x.id === parts[3]);
+          if (!k) throw new NotFound(`No key ${parts[3]} on ${parts[1]}.`);
+          if (method === 'DELETE') {
+            if (!k.revokedAt) throw new UserError('Revoke the key before removing it.');
+            await store.deleteKey(trackerId, k.harnessId, k.id);
+            return json(200, { deleted: k.id });
+          }
+          await store.putKey({ ...k, revokedAt: new Date().toISOString() });
+          return json(200, { revoked: k.id });
         }
         case 'PUT /sessions/:id/link':
           return json(200, await svc.linkSession(parts[1], body.url as string | undefined));

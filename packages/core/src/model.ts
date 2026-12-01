@@ -11,7 +11,11 @@ export type IsoDate = string;       // 'YYYY-MM-DD'
 export type IsoDateTime = string;   // 'YYYY-MM-DDTHH:mm:ssZ'
 export type HarnessId = string;     // 'claude', 'claude-code', 'codex', ...
 export type SessionTypeId = string; // 'car', 'desk', or any type Simon adds
-export type Author = 'simon' | HarnessId;
+/**
+ * Who made a change: 'simon' (the owner, older records), a person's email (the web app),
+ * '<harnessId>:<email>' (a harness using that person's key), or a harness id (a shared key).
+ */
+export type Author = string;
 
 /** Saga and subtask are optional extra levels; epic, feature and task are the core. */
 export type Level = 'saga' | 'epic' | 'feature' | 'task' | 'subtask';
@@ -47,6 +51,7 @@ export interface Link {
 export interface Session {
   id: string;
   harness: HarnessId;
+  user?: string;             // email of the person whose key the harness used
   type: SessionTypeId;
   url?: string;              // link to the AI chat
   kind?: 'plan';             // a planning chat on a saga, epic or feature; absent: working on the item
@@ -132,19 +137,26 @@ export interface Launch {
   template: string;          // '{prompt}' is replaced by a short start prompt
 }
 
-/** Each harness logs in with its own key; only the last characters are stored here. */
+/** A harness is an AI app, such as Claude or Codex. Items name the harness their work happens in. */
 export interface Harness {
   id: HarnessId;
   name: string;
-  keyHint: string;           // last four characters of its key
   createdAt: IsoDate;
-  lastSeen?: IsoDateTime;
-  revokedAt?: IsoDateTime;
   launch: Launch;
   context?: string;          // default instructions for every session in this harness
   destination?: string;      // where new sessions open by default: a Claude project, a folder, a repo
-  owner?: string;            // email of the person whose harness this is; absent: anyone's
   preset?: string;           // which ready-made harness it started from: claude, claude-code, codex; absent: custom
+  keys: HarnessKey[];        // at most one active key per person
+}
+
+/** A key lets a harness sign in for one person. Only the last characters are kept here. */
+export interface HarnessKey {
+  id: string;                // 'k-…'
+  user?: string;             // email of the person; absent: a shared key
+  keyHint: string;           // last four characters of the key
+  createdAt: IsoDate;
+  lastSeen?: IsoDateTime;
+  revokedAt?: IsoDateTime;
 }
 
 /**
@@ -183,10 +195,32 @@ export interface Framework {
  */
 
 /** One tracker: one project, such as KMR. */
-/** A harness as stored: the key itself is never stored, only its SHA-256 hash. */
-export interface HarnessRecord extends Harness {
+/** A harness as stored, without its keys. */
+export interface HarnessRecord extends Omit<Harness, 'keys'> {
   trackerId: string;
+}
+/** A key as stored: the key itself is never stored, only its SHA-256 hash. */
+export interface HarnessKeyRecord extends HarnessKey {
+  trackerId: string;
+  harnessId: HarnessId;
   keyHash: string;
+}
+/** A harness record from before keys were per person: one key on the harness itself. */
+export interface LegacyHarnessRecord extends HarnessRecord {
+  keyHash: string;
+  keyHint: string;
+  owner?: string;
+  lastSeen?: IsoDateTime;
+  revokedAt?: IsoDateTime;
+}
+
+/** A named moment on the timeline, such as a release or a holiday. */
+export interface TimelineLine {
+  id: string;
+  date: IsoDate;
+  name: string;
+  emoji?: string;
+  note?: string;             // shown on hover
 }
 
 /** Tracker settings as stored, without its items, weeks and harnesses. */
@@ -199,6 +233,7 @@ export interface Tracker {
   context?: string;          // how the owner wants to work in this project, in every harness
   owner: string;             // single user for now
   nicknames?: Record<string, string>; // email -> name shown in the app, e.g. { "mail@x.nl": "Simon" }
+  lines?: TimelineLine[];    // named moments drawn on the timeline
   sessionTypes: SessionType[];
   defaultCapacity: Sessions; // e.g. { car: 6, desk: 2 } per week
   weeks: WeekCapacity[];

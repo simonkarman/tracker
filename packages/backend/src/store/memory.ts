@@ -1,12 +1,13 @@
-import type { DeletedEntry, HarnessRecord, Item, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
-import { NotFound, VersionConflict, publicHarness, type Store } from './store.ts';
+import type { DeletedEntry, HarnessKeyRecord, HarnessRecord, Item, LegacyHarnessRecord, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
+import { NotFound, VersionConflict, isLegacy, legacyKey, publicHarnesses, type Store } from './store.ts';
 
 /** In-memory store with the same rules as DynamoStore, for tests and local runs. */
 export class MemoryStore implements Store {
   settings = new Map<string, TrackerSettings>();
   items = new Map<string, Map<string, Item>>();
   weeks = new Map<string, Map<string, WeekCapacity>>();
-  harnesses = new Map<string, HarnessRecord>(); // key: trackerId/harnessId
+  harnesses = new Map<string, HarnessRecord | LegacyHarnessRecord>(); // key: trackerId/harnessId
+  keys = new Map<string, HarnessKeyRecord>(); // key: trackerId/harnessId/keyId
   deleted = new Map<string, { entry: DeletedEntry; items: Item[] }>(); // key: trackerId/deletionId
 
   async loadTracker(trackerId: string): Promise<Tracker> {
@@ -15,7 +16,7 @@ export class MemoryStore implements Store {
     return structuredClone({
       ...s,
       weeks: [...(this.weeks.get(trackerId)?.values() ?? [])],
-      harnesses: (await this.listHarnesses(trackerId)).map(publicHarness),
+      harnesses: publicHarnesses(await this.listHarnesses(trackerId), await this.listKeys(trackerId)),
       items: [...(this.items.get(trackerId)?.values() ?? [])],
     });
   }
@@ -48,9 +49,20 @@ export class MemoryStore implements Store {
   }
   async listHarnesses(trackerId: string) { return [...this.harnesses.values()].filter((h) => h.trackerId === trackerId).map((h) => structuredClone(h)); }
   async putHarness(h: HarnessRecord) { this.harnesses.set(`${h.trackerId}/${h.id}`, structuredClone(h)); }
-  async findHarnessByKeyHash(keyHash: string) { return [...this.harnesses.values()].find((h) => h.keyHash === keyHash); }
-  async touchHarness(trackerId: string, harnessId: string, at: string) {
-    const h = this.harnesses.get(`${trackerId}/${harnessId}`);
-    if (h) h.lastSeen = at;
+  async deleteHarness(trackerId: string, harnessId: string) { this.harnesses.delete(`${trackerId}/${harnessId}`); }
+  async listKeys(trackerId: string) { return [...this.keys.values()].filter((k) => k.trackerId === trackerId).map((k) => structuredClone(k)); }
+  async putKey(k: HarnessKeyRecord) { this.keys.set(`${k.trackerId}/${k.harnessId}/${k.id}`, structuredClone(k)); }
+  async deleteKey(trackerId: string, harnessId: string, keyId: string) { this.keys.delete(`${trackerId}/${harnessId}/${keyId}`); }
+  async findKeyByHash(keyHash: string) {
+    const k = [...this.keys.values()].find((x) => x.keyHash === keyHash);
+    if (k) return structuredClone(k);
+    const h = [...this.harnesses.values()].find((x) => isLegacy(x) && x.keyHash === keyHash);
+    return h && isLegacy(h) ? legacyKey(h) : undefined;
+  }
+  async touchKey(key: HarnessKeyRecord, at: string) {
+    const k = this.keys.get(`${key.trackerId}/${key.harnessId}/${key.id}`);
+    if (k) { k.lastSeen = at; return; }
+    const h = this.harnesses.get(`${key.trackerId}/${key.harnessId}`);
+    if (h && isLegacy(h)) h.lastSeen = at;
   }
 }

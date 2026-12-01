@@ -15,7 +15,7 @@ const tracker = (items: Item[]): Tracker => ({
     { id: 'desk', name: 'Desk', minutes: 120, style: 'Lists are fine.' },
   ],
   defaultCapacity: { car: 6, desk: 2 }, weeks: [],
-  harnesses: [{ id: 'claude', name: 'Claude', keyHint: 'abcd', createdAt: '2026-11-28', launch: { kind: 'url', template: '{prompt}' }, context: 'Use Claude Docs.' }],
+  harnesses: [{ id: 'claude', name: 'Claude', createdAt: '2026-11-28', launch: { kind: 'url', template: '{prompt}' }, context: 'Use Claude Docs.', keys: [] }],
   items,
 });
 
