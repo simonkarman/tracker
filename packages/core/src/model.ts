@@ -229,6 +229,7 @@ export type TrackerSettings = Omit<Tracker, 'weeks' | 'harnesses' | 'items'>;
 export interface Tracker {
   id: string;                // 'kmr'
   name: string;              // 'KMR Tracker'
+  icon?: string;             // an emoji shown before the name; the green dot when not set
   description: string;       // what the project is, in one or two lines
   context?: string;          // how the owner wants to work in this project, in every harness
   owner: string;             // single user for now

@@ -68,7 +68,21 @@ async function reload() {
   v = new TrackerView(tracker, today());
   $('title').textContent = tracker.name;
   document.title = tracker.name;
+  paintIcon(tracker.icon);
   header();
+}
+
+/** The emoji before the title, and as the browser tab's icon; the green dot when none is set. */
+const defaultIcons = new Map<HTMLLinkElement, string>();
+function paintIcon(icon?: string) {
+  const el = $('hicon');
+  el.className = icon ? 'hemoji' : 'dot';
+  el.textContent = icon ?? '';
+  const svg = icon && `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text x="50" y=".9em" font-size="88" text-anchor="middle">${esc(icon)}</text></svg>`)}`;
+  for (const l of document.querySelectorAll<HTMLLinkElement>('link[rel=icon]')) {
+    if (!defaultIcons.has(l)) defaultIcons.set(l, l.getAttribute('href')!);
+    l.href = svg || defaultIcons.get(l)!;
+  }
 }
 
 function toast(msg: string, action?: { label: string; run: () => void }) {
@@ -397,7 +411,8 @@ function vSetup() {
     <h2>Welcome to your new tracker</h2>
     <p class="sub lead">Give it a name, and if you like, the dates that matter. You can change both later: the title in Settings, the moments on the timeline.</p>
     <form class="form" id="setupform">
-      <label>Title<input name="name" required maxlength="60" autocomplete="off" placeholder="My project"></label>
+      <div class="iconrow"><label>Emoji<input name="icon" maxlength="8" autocomplete="off" placeholder="●"></label>
+      <label>Title<input name="name" required maxlength="60" autocomplete="off" placeholder="My project"></label></div>
       <fieldset><legend>Moments on the timeline <span class="sub">(optional)</span></legend>
         <p class="sub" style="margin:0">Each shows as a line on the timeline, such as the release you are working towards.</p>
         <div id="moments">${momentRow({ emoji: '🚀', name: 'Release' })}</div>
@@ -413,8 +428,10 @@ function vGeneral() {
       <h2>General</h2>
       <p class="sub lead">Everyone who can sign in can change these.</p>
       <form class="form" id="generalform">
-        <label>Title<input name="name" required maxlength="60" autocomplete="off" value="${esc(tracker.name)}"></label>
-        <p class="sub hint">Shown at the top of every page, in the browser tab, and at the start of every brief a harness reads.</p>
+        <div class="iconrow"><label>Emoji<input name="icon" maxlength="8" autocomplete="off" value="${esc(tracker.icon ?? '')}" placeholder="●"></label>
+        <label>Title<input name="name" required maxlength="60" autocomplete="off" value="${esc(tracker.name)}"></label></div>
+        <p class="sub hint">The title is shown at the top of every page, in the browser tab, and at the start of every brief a harness reads.
+          The emoji goes before it and on the browser tab; leave it empty for the green dot.</p>
         <div class="acts2"><button class="go primary" type="submit">Save</button></div>
       </form>
     </section></div>`;
@@ -1364,15 +1381,16 @@ function bindEvents() {
       if (!name) return;
       const lines = names.map((nm, i) => ({ id: `l-${Date.now().toString(36)}${i}`, name: String(nm).trim(), date: String(dates[i] ?? ''), emoji: String(emojis[i] ?? '').trim() || undefined }))
         .filter((l) => l.name && /^\d{4}-\d{2}-\d{2}$/.test(l.date)).sort((a, b) => a.date.localeCompare(b.date));
-      await write(() => api.call('PUT', '/settings', { name, lines: [...(tracker.lines ?? []), ...lines], setup: null }), 'Your tracker is ready.');
+      const icon = String(f.get('icon') ?? '').trim() || null;
+      await write(() => api.call('PUT', '/settings', { name, icon, lines: [...(tracker.lines ?? []), ...lines], setup: null }), 'Your tracker is ready.');
       location.hash = 'board';
       route();
       return;
     }
     if (form.id === 'generalform') {
-      const name = String(new FormData(form).get('name') ?? '').trim();
-      if (!name || name === tracker.name) return;
-      await write(() => api.call('PUT', '/settings', { name }), 'Title saved.');
+      const f = new FormData(form), name = String(f.get('name') ?? '').trim(), icon = String(f.get('icon') ?? '').trim();
+      if (!name || (name === tracker.name && icon === (tracker.icon ?? ''))) return;
+      await write(() => api.call('PUT', '/settings', { name, icon: icon || null }), 'Saved.');
       return;
     }
     if (form.id === 'nickform') {
