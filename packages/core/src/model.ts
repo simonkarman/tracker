@@ -87,9 +87,9 @@ export interface Item {
   actual: DateRange;         // set when moved to in progress / done, or from session timestamps
 
   // Text
-  description: string;       // what should happen: what to make, why, and where it goes
+  description: string;       // the expected outcome: what to make, why, and where it goes
   context?: string;          // instructions inherited by everything below, like a system prompt
-  outcome?: string;          // what actually happened; the AI asks Simon before marking done
+  outcome?: string;          // the actual outcome: what actually happened; the AI asks Simon before marking done
 
   links: Link[];             // where the work lives: artifacts, Drive, art folder, kindred-paths cards
   sessions: Session[];
@@ -214,7 +214,8 @@ export interface Tracker {
  * 7. Parents, top down          items      description and context of each saga, epic, feature;
  *                                          under the direct parent: every sibling, its status, and outcomes of done ones
  * 8. Read first                 items      the links of every parent and of the item itself
- * 9. The item                   items      title, status, earlier sessions, description, context, subtasks
+ * 9. The item                   items      title, status, earlier sessions, description (expected outcome), context,
+ *                                          actual outcome so far, subtasks
  *
  * Context adds up from top to bottom. A destination is taken from the nearest level that sets
  * one (item, then parents), else Harness.destination.

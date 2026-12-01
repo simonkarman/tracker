@@ -45,7 +45,7 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   for (const g of FRAMEWORK.guides) L.push(`- ${g.id}: ${g.description}`);
 
   L.push('', '## Session workflow',
-    `1. Outcome. If the description below doesn't say exactly what to make and where it goes, ask the owner. Save the answer with update_item("${item.id}", { description }).`,
+    `1. Expected outcome. The description is the expected outcome. If it doesn't say exactly what to make and where it goes, ask the owner. Save the answer with update_item("${item.id}", { description }).`,
     subs.length
       ? `2. Steps. Go through the subtasks with the owner and confirm or change them (update_item, or create_item("${item.id}", "subtask", { title })).`
       : `2. Steps. There are no subtasks yet. Agree the steps with the owner first, and add each with create_item("${item.id}", "subtask", { title }).`,
@@ -83,6 +83,7 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   L.push('', `## Your ${item.level}: ${item.title} (${v.statusWord(item)}${ns ? `, ${ns} session${ns > 1 ? 's' : ''} so far` : ''})`,
     item.description || '(no description yet)');
   if (item.context) L.push(item.context);
+  if (item.outcome) L.push(`Actual outcome${item.status === 'done' ? '' : ' so far'}: ${item.outcome}`);
   if (subs.length) { L.push('Subtasks:'); subs.forEach((s, n) => L.push(`${n + 1}. ${s.title} (${s.id}, ${v.statusWord(s)})`)); }
   if (item.moreToCome) L.push(`More ${NEXT_LEVEL[item.level] ?? 'item'}s are expected here later that aren't written down yet.`);
   const waits = v.blockers(item);
