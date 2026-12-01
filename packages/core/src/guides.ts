@@ -79,6 +79,9 @@ Before doing any work:
    add them with \`create_item(itemId, "subtask", { title })\`.
 4. Then start on the first open step.
 
+If you know the link to this chat, pass it as \`url\` to \`start_session\`, or save it later with
+\`link_session(sessionId, url)\`. The owner uses it to jump back to this chat from the tracker.
+
 Follow the session type's style: on a voice session ask one short question at a time; at a desk you
 may put open questions together in one numbered list.
 `,
@@ -164,6 +167,7 @@ many items will go. Finished work is marked \`done\`, never deleted.
 
 Always agree the item with the owner first, then call
 \`create_item(parentId, level, { title, description, ... })\`. Use \`parentId: null\` only for epics and sagas.
+When the owner expects more children under an item than are known yet, set \`moreToCome: true\` on it.
 
 ## Epic
 - title, description (the area of work and when it is finished), \`planned.start\` (required)
@@ -198,12 +202,12 @@ Only when the owner says to finish. Go through these one by one and wait for the
 3. **Lessons.** Ask whether anything learned should go into the parent's context or into the descriptions
    of similar tasks. Write it with \`update_item\`.
 4. **Status.** If the item is done: \`update_item(itemId, { status: "done" })\`. If not, add subtasks for what
-   is left open.
+   is left open. If more work is expected under it or its parent but isn't known yet, set \`moreToCome: true\`.
 5. **Close.** \`end_session(sessionId)\`.
 6. **Next.** Call \`list_ready\` and name a good next session.
 `,
   },
 ];
 
-export const FRAMEWORK: Framework = { version: '0.1.0', guides };
+export const FRAMEWORK: Framework = { version: '0.2.0', guides };
 export const guideById = (id: string) => guides.find((g) => g.id === id);
