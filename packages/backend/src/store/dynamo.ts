@@ -1,7 +1,7 @@
 import { DynamoDBClient, ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { DeletedEntry, HarnessKeyRecord, HarnessRecord, Item, LegacyHarnessRecord, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
-import { NotFound, VersionConflict, isLegacy, legacyKey, publicHarnesses, type Store } from './store.ts';
+import { NotFound, VersionConflict, isLegacy, legacyKey, publicHarnesses, type Row, type Store } from './store.ts';
 
 /**
  * Single-table layout (table "tracker-data"):
@@ -188,6 +188,26 @@ export class DynamoStore implements Store {
     if (key) return key.data as HarnessKeyRecord;
     const old = rows.find((x) => String(x.sk).startsWith('HARNESS#'))?.data as LegacyHarnessRecord | undefined;
     return old && isLegacy(old) ? legacyKey(old) : undefined;
+  }
+
+  async listRows(trackerId: string) {
+    return (await this.queryPrefix(trackerId, '')) as unknown as Row[];
+  }
+
+  async putRows(rows: Row[]) {
+    await this.batchPut(rows as unknown as Record<string, unknown>[]);
+  }
+
+  async deleteRows(keys: { pk: string; sk: string }[]) {
+    for (let i = 0; i < keys.length; i += 25) {
+      let pending = keys.slice(i, i + 25).map((Key) => ({ DeleteRequest: { Key } }));
+      for (let attempt = 0; pending.length; attempt++) {
+        if (attempt > 8) throw new Error('DynamoDB kept deletes unprocessed.');
+        const r = await this.doc.send(new BatchWriteCommand({ RequestItems: { [this.table]: pending } }));
+        pending = (r.UnprocessedItems?.[this.table] ?? []) as typeof pending;
+        if (pending.length) await new Promise((ok) => setTimeout(ok, 50 * 2 ** attempt));
+      }
+    }
   }
 
   async touchKey(k: HarnessKeyRecord, at: string) {

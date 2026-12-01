@@ -7,6 +7,7 @@ import { NotFound, VersionConflict, harnessOnly, type Store } from '../store/sto
 import { ensureMigrated } from '../migrate.ts';
 import { TrackerService, UserError, type ItemPatch } from '../service.ts';
 import { CognitoPeople, checkEmail, type People } from './users.ts';
+import { S3Backups, checkName, restoreTracker, rowsOf, type Backups } from '../backup/backups.ts';
 
 /**
  * The web app's API. API Gateway has already checked the person's Cognito id token before this runs;
@@ -19,6 +20,13 @@ import { CognitoPeople, checkEmail, type People } from './users.ts';
  *   GET    /api/deleted                          deletions from the last 48 hours
  *   GET    /api/deleted/{id}                     one deletion with its items
  *   POST   /api/deleted/{id}/restore             puts it back
+ *   DELETE /api/deleted/{id}                     forgets it for good
+ *   GET    /api/backups                          backups in S3, newest first
+ *   POST   /api/backups                          makes a backup now
+ *   GET    /api/backups/{name}                   the backup as JSON (to download)
+ *   DELETE /api/backups/{name}
+ *   POST   /api/backups/{name}/restore           puts the tracker back as it was (after a safety backup)
+ *   POST   /api/restore                          { file } -> the same, from a downloaded backup
  *   POST   /api/items/{id}/dependencies          { dependsOnId }
  *   DELETE /api/items/{id}/dependencies/{dep}
  *   POST   /api/items/{id}/comments              { body }
@@ -61,8 +69,9 @@ function harnessFields(body: Record<string, unknown>): Partial<Harness> {
 
 let defaultStore: Store | undefined;
 let defaultPeople: People | undefined;
+let defaultBackups: Backups | undefined;
 
-export function createHandler(getStore: () => Store, trackerId = process.env.TRACKER_ID ?? 'kmr', getPeople?: () => People) {
+export function createHandler(getStore: () => Store, trackerId = process.env.TRACKER_ID ?? 'kmr', getPeople?: () => People, getBackups?: () => Backups) {
   return async (event: APIGatewayProxyEventV2): Promise<Res> => {
     const store = getStore();
     const method = event.requestContext.http.method;
@@ -77,7 +86,14 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
     const email = typeof claims?.email === 'string' ? claims.email.toLowerCase() : undefined;
     const svc = new TrackerService(store, trackerId, email ?? 'simon');
     const people = () => { if (!getPeople) throw new Error('No user pool configured'); return getPeople(); };
-    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted', 'users', 'sessions', 'keys', 'comments'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
+    const backups = () => { if (!getBackups) throw new Error('No backup bucket configured'); return getBackups(); };
+    /** A safety backup first, so a restore can itself be undone. */
+    const restoreFrom = async (file: unknown) => {
+      const rows = rowsOf(file);
+      const safety = await backups().create('before-restore');
+      return { ...(await restoreTracker(store, trackerId, rows)), safety: safety.name };
+    };
+    const route = `${method} /${parts.map((p, i) => (i % 2 === 1 && ['items', 'harnesses', 'weeks', 'dependencies', 'deleted', 'users', 'sessions', 'keys', 'comments', 'backups'].includes(parts[i - 1]) ? ':id' : p)).join('/')}`;
 
     try {
       switch (route) {
@@ -178,6 +194,22 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           await store.putKey({ ...k, revokedAt: new Date().toISOString() });
           return json(200, { revoked: k.id });
         }
+        case 'DELETE /deleted/:id':
+          await store.removeDeleted(trackerId, parts[1]);
+          return json(200, { deleted: parts[1] });
+        case 'GET /backups':
+          return json(200, await backups().list());
+        case 'POST /backups':
+          return json(201, await backups().create('manual'));
+        case 'GET /backups/:id':
+          return json(200, await backups().read(checkName(parts[1])));
+        case 'DELETE /backups/:id':
+          await backups().remove(checkName(parts[1]));
+          return json(200, { deleted: parts[1] });
+        case 'POST /backups/:id/restore':
+          return json(200, await restoreFrom(await backups().read(checkName(parts[1]))));
+        case 'POST /restore':
+          return json(200, await restoreFrom(body.file));
         case 'PUT /sessions/:id/link':
           return json(200, await svc.linkSession(parts[1], body.url as string | undefined));
         case 'GET /users':
@@ -210,4 +242,5 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
   };
 }
 
-export const handler = createHandler(() => (defaultStore ??= DynamoStore.fromEnv()), undefined, () => (defaultPeople ??= CognitoPeople.fromEnv()));
+export const handler = createHandler(() => (defaultStore ??= DynamoStore.fromEnv()), undefined, () => (defaultPeople ??= CognitoPeople.fromEnv()),
+  () => (defaultBackups ??= S3Backups.fromEnv()));

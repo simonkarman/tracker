@@ -35,7 +35,14 @@ export interface Store {
   /** The key with this hash. An older harness record with this key is returned as a key too. */
   findKeyByHash(keyHash: string): Promise<HarnessKeyRecord | undefined>;
   touchKey(key: HarnessKeyRecord, at: string): Promise<void>;
+  /** Every stored record of one tracker, as table rows (for backups and restores). */
+  listRows(trackerId: string): Promise<Row[]>;
+  putRows(rows: Row[]): Promise<void>;
+  deleteRows(keys: { pk: string; sk: string }[]): Promise<void>;
 }
+
+/** One record as it sits in the table: pk TRACKER#<id>, sk like ITEM#<id>, data the record. */
+export interface Row { pk: string; sk: string; data: unknown; version?: number; expiresAt?: number; gsi1pk?: string; gsi1sk?: string }
 
 export const isLegacy = (h: HarnessRecord | LegacyHarnessRecord): h is LegacyHarnessRecord => typeof (h as LegacyHarnessRecord).keyHash === 'string';
 /** The key that an older harness record holds, seen as a key of that harness. */

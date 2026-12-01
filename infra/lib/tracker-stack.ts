@@ -122,12 +122,6 @@ export class TrackerStack extends Stack {
       resources: [table.tableArn, `${table.tableArn}/index/*`],
     });
     const mcpFn = fn('mcp', 'packages/backend/src/mcp/handler.ts', { statements: [dataAccess] });
-    const apiFn = fn('api', 'packages/backend/src/api/handler.ts', {
-      environment: { USER_POOL_ID: userPool.userPoolId },
-      statements: [dataAccess, new PolicyStatement({
-        effect: Effect.ALLOW, actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminCreateUser'], resources: [userPool.userPoolArn],
-      })],
-    });
 
     // ---------- nightly backup: the whole table as one file in S3 ----------
     const backups = new Bucket(this, 'BackupBucket', {
@@ -138,6 +132,19 @@ export class TrackerStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
       lifecycleRules: [{ id: n('backups-expire'), expiration: Duration.days(365) }],
     });
+    const apiFn = fn('api', 'packages/backend/src/api/handler.ts', {
+      // Backups and restores scan and rewrite the whole table, so give them time.
+      timeout: Duration.seconds(29),
+      memorySize: 1024,
+      environment: { USER_POOL_ID: userPool.userPoolId, BACKUP_BUCKET: backups.bucketName },
+      statements: [dataAccess, new PolicyStatement({
+        effect: Effect.ALLOW, actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminCreateUser'], resources: [userPool.userPoolArn],
+      }),
+      new PolicyStatement({ effect: Effect.ALLOW, actions: ['dynamodb:Scan'], resources: [table.tableArn] }),
+      new PolicyStatement({ effect: Effect.ALLOW, actions: ['s3:ListBucket'], resources: [backups.bucketArn], conditions: { StringLike: { 's3:prefix': ['tracker-data/*'] } } }),
+      new PolicyStatement({ effect: Effect.ALLOW, actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'], resources: [backups.arnForObjects('tracker-data/*')] })],
+    });
+
     const backupFn = fn('backup', 'packages/backend/src/backup/handler.ts', {
       timeout: Duration.minutes(2),
       memorySize: 256,

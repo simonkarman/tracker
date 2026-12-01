@@ -8,9 +8,12 @@ import { currentEmail, logout, type WebConfig } from './auth.ts';
 import { IC } from './icons.ts';
 
 /* ---------- state ---------- */
-type View = 'ready' | 'board' | 'timeline' | 'access' | 'guides' | 'deleted';
+type View = 'ready' | 'board' | 'timeline' | 'access' | 'guides' | 'backups';
 type Person = { email: string; status: 'invited' | 'active' | 'other'; createdAt?: string };
-const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'guides', 'deleted'];
+const VIEWS: View[] = ['ready', 'board', 'timeline', 'access', 'guides', 'backups'];
+/** Pages under the menu, shown with their own bar so it is clear you are in the settings. */
+const SETTINGS: View[] = ['access', 'guides', 'backups'];
+type BackupInfo = { name: string; kind: 'nightly' | 'manual' | 'before-restore'; createdAt: string; size: number };
 const KIND = { done: 'Done', doing: 'In progress', ready: 'Ready', wait: 'Waiting' } as const;
 const STATUS = { todo: 'To do', in_progress: 'In progress', done: 'Done' } as const;
 type Kind = keyof typeof KIND;
@@ -52,6 +55,7 @@ export async function startApp(config: WebConfig) {
   await reload();
   defaultOpen();
   $('tabs').classList.remove('hidden');
+  $('stabs').classList.remove('hidden');
   for (const el of document.querySelectorAll('.app-only')) el.classList.remove('hidden');
   route();
 }
@@ -454,24 +458,62 @@ function deletedTree(d: DeletedEntry, items: Item[]) {
   walk(d.parentId, 0);
   return `<ul>${order.map(({ item, depth }) => `<li style="--d:${depth}">${esc(cap(item.level))}: ${esc(item.title)}</li>`).join('')}</ul>`;
 }
-function vDeleted() {
-  if (!deletedList) { void loadDeleted(); return '<p class="empty">Loading…</p>'; }
-  if (!deletedList.length) return '<h2>Recently deleted</h2><p class="empty">Nothing was deleted in the last 48 hours.</p>';
-  return `<h2>Recently deleted</h2><p class="sub" style="margin:0 0 8px">A deleted item can be restored as a whole, with everything under it, for 48 hours.</p>
-    ${deletedList.map((d) => {
-      const items = deletedItems.get(d.id);
-      const parent = d.parentId ? v.get(d.parentId) : undefined;
-      const when = new Date(d.deletedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-      const who = d.deletedBy === tracker.owner ? cap(d.deletedBy) : hName(d.deletedBy);
-      return `<div class="del"><div class="head"><span class="t"><b>${esc(d.rootTitle)}</b> <span class="sub">${esc(d.rootLevel)}${parent ? ` in ${esc(parent.title)}` : d.parentId ? ' (its parent is deleted too)' : ''}</span><br>
-        <span class="sub" style="font-size:13px">${d.itemCount} item${d.itemCount > 1 ? 's' : ''} · deleted ${esc(when)} by ${esc(who)} · ${hoursLeft(d.expiresAt)}h left</span></span>
-        ${d.itemCount > 1 ? `<button class="btn" data-showdel="${esc(d.id)}">${items ? 'Hide' : 'Show'} items</button>` : ''}
-        <button class="go primary" data-restore="${esc(d.id)}">${IC.restore}Restore</button></div>${items ? deletedTree(d, items) : ''}</div>`;
-    }).join('')}`;
+let backupList: BackupInfo[] | null = null;
+const KINDS = { nightly: 'Nightly', manual: 'Made by hand', 'before-restore': 'Before a restore' } as const;
+const kb = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+const stampOf = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function vBackups() {
+  if (!deletedList) void loadDeleted();
+  if (!backupList) void loadBackups();
+  const del = !deletedList ? '<p class="empty">Loading…</p>' : !deletedList.length ? '<p class="sub">Nothing was deleted in the last 48 hours.</p>' : deletedList.map((d) => {
+    const items = deletedItems.get(d.id);
+    const parent = d.parentId ? v.get(d.parentId) : undefined;
+    return `<div class="del"><div class="head"><span class="t"><b>${esc(d.rootTitle)}</b> <span class="sub">${esc(d.rootLevel)}${parent ? ` in ${esc(parent.title)}` : d.parentId ? ' (its parent is deleted too)' : ''}</span><br>
+      <span class="sub" style="font-size:13px">${d.itemCount} item${d.itemCount > 1 ? 's' : ''} · deleted ${esc(stampOf(d.deletedAt))} by ${esc(authorName(d.deletedBy))} · ${hoursLeft(d.expiresAt)}h left</span></span>
+      ${d.itemCount > 1 ? `<button class="btn sm" data-showdel="${esc(d.id)}">${items ? 'Hide' : 'Show'} items</button>` : ''}
+      <button class="btn sm danger" data-forget="${esc(d.id)}">Delete for good</button>
+      <button class="go primary sm" data-restore="${esc(d.id)}">${IC.restore}Restore</button></div>${items ? deletedTree(d, items) : ''}</div>`;
+  }).join('');
+  const bk = !backupList ? '<p class="empty">Loading…</p>' : !backupList.length ? '<p class="sub">No backups yet. One is made every night, or make one now.</p>' : `<ul class="blist">${backupList.map((b) => `<li class="brow">
+      <span class="bmain"><b>${esc(stampOf(b.createdAt))}</b><span class="sub">${KINDS[b.kind]} · ${kb(b.size)}</span></span>
+      <span class="bacts"><button class="btn sm" data-dlbackup="${esc(b.name)}">${IC.down}Download</button><button class="btn sm" data-rsbackup="${esc(b.name)}">${IC.restore}Restore</button><button class="btn sm danger" data-rmbackup="${esc(b.name)}" aria-label="Delete the backup of ${esc(stampOf(b.createdAt))}">${IC.x}</button></span></li>`).join('')}</ul>`;
+  return `<div class="backups">
+    <section>
+      <div class="bar-top"><h2 style="margin:0">Backups</h2><span class="sp"></span>
+        <label class="pill filepick">${IC.restore}Restore from a file<input type="file" id="restorefile" accept=".json,.gz,application/json,application/gzip"></label>
+        <button class="pill" data-backupnow>${IC.plus}Back up now</button></div>
+      <p class="sub lead">A copy of the whole tracker is kept every night for a year. Restoring puts the items, weeks and settings back as they were; harnesses and keys stay as they are now. A backup of the current state is always made first, so a restore can be undone.</p>
+      ${bk}
+    </section>
+    <section>
+      <h2>Recently deleted</h2>
+      <p class="sub lead">A deleted item can be restored as a whole, with everything under it, for 48 hours.</p>
+      ${del}
+    </section></div>`;
 }
 async function loadDeleted() {
   try { deletedList = await api.call<DeletedEntry[]>('GET', '/deleted'); } catch (e) { toast(e instanceof Error ? e.message : 'Could not load.'); deletedList = []; }
-  if (view === 'deleted') render();
+  if (view === 'backups') render();
+}
+async function loadBackups() {
+  try { backupList = await api.call<BackupInfo[]>('GET', '/backups'); } catch (e) { toast(e instanceof Error ? e.message : 'Could not load backups.'); backupList = []; }
+  if (view === 'backups') render();
+}
+/** Restores the whole tracker, then offers to undo with the safety backup. */
+async function restoreBackup(how: () => Promise<{ restored: number; removed: number; safety: string }>) {
+  toast('Restoring…');
+  try {
+    const r = await how();
+    backupList = null; deletedList = null;
+    await reload(); defaultOpen(); render();
+    toast(`Restored ${r.restored} records.`, { label: 'Undo', run: () => void restoreBackup(() => api.call('POST', `/backups/${encodeURIComponent(r.safety)}/restore`)) });
+  } catch (e) { toast(e instanceof Error ? e.message : 'Could not restore.'); }
+}
+async function readBackupFile(f: File): Promise<{ exportedAt?: string; count?: number; items: unknown[] }> {
+  const raw = new Uint8Array(await f.arrayBuffer());
+  const gz = raw[0] === 0x1f && raw[1] === 0x8b;
+  const text = gz ? await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(raw);
+  return JSON.parse(text);
 }
 async function restore(deletionId: string) {
   try {
@@ -481,6 +523,12 @@ async function restore(deletionId: string) {
   deletedList = null;
   await reload();
   render();
+}
+function settingsNav() {
+  const set = SETTINGS.includes(view);
+  $('tabs').hidden = set;
+  $('stabs').hidden = !set;
+  document.body.classList.toggle('insettings', set);
 }
 
 /* ---------- item detail ---------- */
@@ -907,9 +955,10 @@ function keyInfo(hid: string, kid: string) {
 }
 /* ---------- routing ---------- */
 function render() {
-  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, guides: vGuides, deleted: vDeleted };
+  const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, access: vAccess, guides: vGuides, backups: vBackups };
   $('main').innerHTML = fns[view]();
-  for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#menu button[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
+  for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#stabs button,#menu button[data-view]')) b.setAttribute('aria-current', String(b.dataset.view === view));
+  settingsNav();
   if (view === 'timeline') drawTimeline();
   if (view === 'board' && flashId) {
     const id = flashId;
@@ -928,10 +977,11 @@ function route() {
   drawerId = null;
   inline = null;
   if (h === 'model') { location.replace('#guides'); return; }
+  if (h === 'deleted') { location.replace('#backups'); return; }
   if (h.startsWith('guides/')) { view = 'guides'; guideId = h.slice(7); window.scrollTo(0, 0); }
   else if ((VIEWS as string[]).includes(h)) { view = h as View; guideId = null; }
   if (view === 'access') people = null;
-  if (view === 'deleted') deletedList = null;
+  if (view === 'backups') { deletedList = null; backupList = null; }
   render();
 }
 const closeDrawer = () => { location.hash = view; };
@@ -1011,7 +1061,7 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -1043,6 +1093,46 @@ function bindEvents() {
     if (ds.delcomment && drawerId) {
       const id = drawerId, cid = ds.delcomment;
       confirmDialog('Delete this comment?', 'It is removed for everyone, harnesses included.', 'Delete', () => void write(() => api.call('DELETE', `/items/${encodeURIComponent(id)}/comments/${encodeURIComponent(cid)}`), 'Comment deleted.'));
+      return;
+    }
+    if (ds.forget) {
+      const d = deletedList?.find((x) => x.id === ds.forget);
+      confirmDialog(`Delete ${d ? `“${d.rootTitle}”` : 'this'} for good?`, `${d && d.itemCount > 1 ? `Its ${d.itemCount} items can` : 'It can'} no longer be restored. Backups made before the deletion still hold it.`, 'Delete for good', async () => {
+        await write(() => api.call('DELETE', `/deleted/${encodeURIComponent(ds.forget!)}`), 'Deleted for good.');
+        deletedList = null; render();
+      });
+      return;
+    }
+    if ('backupnow' in ds) {
+      toast('Making a backup…');
+      try { await api.call('POST', '/backups'); toast('Backup made.'); } catch (err) { toast(err instanceof Error ? err.message : 'Could not back up.'); }
+      backupList = null; render();
+      return;
+    }
+    if (ds.dlbackup) {
+      const name = ds.dlbackup;
+      try {
+        const file = await api.call<unknown>('GET', `/backups/${encodeURIComponent(name)}`);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }));
+        a.download = `tracker-backup-${name.replace(/\.json\.gz$/, '')}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      } catch (err) { toast(err instanceof Error ? err.message : 'Could not download.'); }
+      return;
+    }
+    if (ds.rsbackup) {
+      const b = backupList?.find((x) => x.name === ds.rsbackup), name = ds.rsbackup;
+      confirmDialog(`Restore the backup of ${b ? stampOf(b.createdAt) : name}?`, 'Items, weeks and settings go back to how they were then; everything changed since is replaced. Harnesses and keys stay as they are. A backup of the current state is made first, so you can undo this.', 'Restore',
+        () => void restoreBackup(() => api.call('POST', `/backups/${encodeURIComponent(name)}/restore`)));
+      return;
+    }
+    if (ds.rmbackup) {
+      const b = backupList?.find((x) => x.name === ds.rmbackup), name = ds.rmbackup;
+      confirmDialog(`Delete the backup of ${b ? stampOf(b.createdAt) : name}?`, 'It is removed from S3 and can not be restored anymore.', 'Delete backup', async () => {
+        await write(() => api.call('DELETE', `/backups/${encodeURIComponent(name)}`), 'Backup deleted.');
+        backupList = null; render();
+      });
       return;
     }
     if ('addline' in ds) { lineDialog(); return; }
@@ -1221,6 +1311,17 @@ function bindEvents() {
   });
   document.addEventListener('change', async (e) => {
     const t = e.target as HTMLInputElement, ds = t.dataset;
+    if (t.id === 'restorefile' && t.files?.[0]) {
+      const f = t.files[0];
+      t.value = '';
+      try {
+        const file = await readBackupFile(f);
+        if (!Array.isArray(file.items)) throw new Error('This file is not a tracker backup.');
+        confirmDialog(`Restore from ${f.name}?`, `This backup${file.exportedAt ? ` from ${stampOf(file.exportedAt)}` : ''} holds ${file.items.length} records. Items, weeks and settings go back to how they were; harnesses and keys stay as they are. A backup of the current state is made first, so you can undo this.`, 'Restore',
+          () => void restoreBackup(() => api.call('POST', '/restore', { file })));
+      } catch (err) { toast(err instanceof Error ? err.message : 'Could not read the file.'); }
+      return;
+    }
     if (ds.fset && drawerId) {
       const k = ds.fset, val = t.type === 'checkbox' ? t.checked : t.value;
       await saveFields(drawerId, { [k]: val === '' ? null : val });

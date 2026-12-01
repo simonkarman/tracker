@@ -480,3 +480,21 @@ a.go.sm,a.btn.sm{min-height:32px;padding:4px 12px;font-size:13px;text-decoration
 .tline{position:absolute;top:0;border-left:1.5px dashed color-mix(in srgb,var(--mute) 70%,transparent);z-index:1;pointer-events:none}
 .tlbadge{position:absolute;top:22px;transform:translateX(-50%);z-index:4;border:1px solid var(--line);background:var(--bg);border-radius:999px;font-size:14px;line-height:1;padding:3px 5px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .tlbadge:hover{border-color:var(--ink)}
+
+/* ---------- settings bar ---------- */
+nav[hidden]{display:none}
+.stabs{align-items:center}
+.stabs .sback{color:var(--ink);font-weight:600;padding-left:4px}
+.stabs .slabel{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mute);border-left:1px solid var(--line);padding:4px 10px 4px 12px;margin-left:2px}
+body.insettings header{background:var(--soft)}
+
+/* ---------- backups ---------- */
+.backups{max-width:880px;display:grid;gap:34px}
+.backups h2{font-size:18px;color:var(--ink);font-weight:700}
+.blist{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.brow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 2px;border-bottom:1px solid var(--line)}
+.bmain{flex:1;min-width:180px;display:grid}
+.bacts{display:flex;gap:6px;flex-wrap:wrap}
+.filepick{position:relative;cursor:pointer}
+.filepick input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.del .head .btn.sm,.del .head .go.sm{flex:none}
