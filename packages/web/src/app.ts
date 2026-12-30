@@ -209,10 +209,13 @@ function vReady() {
   if (!tracker.items.length) return `<p class="empty">The tracker is empty. Add an epic on the Board, or ask a harness to create items.</p>`;
   // Features and tasks without open work under them. When there is some, that shows instead, never both.
   const units = tracker.items.filter((i) => (i.level === 'feature' || i.level === 'task') && v.work(i.id).every((c) => c.status === 'done'));
-  const key = (i: Item) => v.ancestors(i).reverse().map((a) => a.title).join(' › ');
-  const byPath = (a: Item, b: Item) => key(a).localeCompare(key(b)) || a.position - b.position;
-  const doing = units.filter((i) => i.status === 'in_progress').sort(byPath);
-  const ready = units.filter((i) => v.isReady(i)).filter((i) => filter === 'all' || (v.estimateOf(i)?.[filter] ?? 0) > 0 || i.sessionType === filter).sort(byPath);
+  // The same order as on the board, from top to bottom: that order says what to pick up first.
+  const place = new Map<string, number>();
+  const walk = (pid: string | null) => { for (const c of v.children(pid)) { place.set(c.id, place.size); walk(c.id); } };
+  walk(null);
+  const byBoard = (a: Item, b: Item) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0);
+  const doing = units.filter((i) => i.status === 'in_progress').sort(byBoard);
+  const ready = units.filter((i) => v.isReady(i)).filter((i) => filter === 'all' || (v.estimateOf(i)?.[filter] ?? 0) > 0 || i.sessionType === filter).sort(byBoard);
   return `<div class="ready">
     ${doing.length ? `<section class="rsec doing"><h2>${IC.doing}In progress</h2><ul class="rlist">${doing.map(rrow).join('')}</ul></section>` : ''}
     <section class="rsec"><div class="bar-top"><h2 style="margin:0">Ready to start</h2><button class="help" data-readyhelp aria-label="What shows up here?" title="What shows up here?">?</button><span class="sp"></span><button class="pill" data-filter="all" aria-pressed="${filter === 'all'}">All</button>${tracker.sessionTypes.map((t) => `<button class="pill" data-filter="${esc(t.id)}" aria-pressed="${filter === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
