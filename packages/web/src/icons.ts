@@ -33,8 +33,9 @@ export const IC: Record<string, string> = {
   restore: SV('<path d="M3 8a5 5 0 1 0 1.5-3.5L3 6"/><path d="M3 2.5V6h3.5"/>'),
   sun: SV('<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/>'),
   moon: SV('<path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z"/>'),
-  done: SV('<circle cx="8" cy="8" r="6.3"/><path d="M5.3 8.2l1.8 1.8 3.6-3.8"/>'),
+  done: SV('<circle cx="8" cy="8" r="6.3" fill="currentColor"/><path d="M5.3 8.2l1.8 1.8 3.6-3.8" stroke="var(--bg)" stroke-width="1.7"/>'),
+  check: SV('<path d="M3.5 8.5l3 3 6-6.5"/>'),
   doing: SV('<circle cx="8" cy="8" r="6.3"/><path d="M8 1.7a6.3 6.3 0 0 1 0 12.6z" fill="currentColor" stroke="none"/>'),
-  ready: SV('<circle cx="8" cy="8" r="6.3" stroke-width="2"/>'),
+  ready: SV('<circle cx="8" cy="8" r="6.3"/>'),
   wait: SV('<circle cx="8" cy="8" r="6.3" stroke-dasharray="2.4 2.2"/>'),
 };

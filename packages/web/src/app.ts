@@ -25,7 +25,14 @@ let v: TrackerView;
 let view: View = 'board';
 let filter = 'all';
 let tlLevel: 'epic' | 'feature' | 'task' = 'epic';
-let hideDone = true;
+/** The levels whose done items the board hides; the choice is remembered in this browser. */
+const LEVELS: Level[] = ['saga', 'epic', 'feature', 'task', 'subtask'];
+const hideDone = new Set<Level>(['saga', 'epic', 'feature']);
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem('hideDone') ?? 'null');
+  if (Array.isArray(saved)) { hideDone.clear(); for (const l of LEVELS) if (saved.includes(l)) hideDone.add(l); }
+} catch { /* storage unavailable: the default */ }
+let hideMenu = false;
 let focusId: string | null = null;
 let showSettings = false;
 let drawerId: string | null = null;
@@ -207,7 +214,7 @@ function keptIds(): Set<string> {
   }
   return out;
 }
-const hiddenRow = (i: Item, kept: Set<string>) => hideDone && i.status === 'done' && !kept.has(i.id);
+const hiddenRow = (i: Item, kept: Set<string>) => hideDone.has(i.level) && i.status === 'done' && !kept.has(i.id);
 const hasKids = (i: Item) => { const kept = keptIds(); return v.children(i.id).some((c) => !hiddenRow(c, kept)); };
 /** The placeholder child of an item that expects more children later. */
 function moreRow(p: Item, d: number) {
@@ -284,6 +291,11 @@ function treeHtml() {
   treeRows(null, 0, rows, rel);
   return rows.join('') || '<p class="empty">No items yet. Add an epic to start.</p>';
 }
+function closeHideMenu() {
+  hideMenu = false;
+  document.querySelector('.hidemenu')?.remove();
+  document.querySelector('[data-hidedone]')?.setAttribute('aria-expanded', 'false');
+}
 /** On a phone the filter and fold buttons sit behind one button, so the tree starts right below the search. */
 let boardTools = false;
 function vBoard() {
@@ -291,9 +303,11 @@ function vBoard() {
   return `<div class="bar-top boardbar${boardTools ? ' tools' : ''}">
       <label class="search">${IC.search}<input id="boardsearch" type="search" placeholder="Search titles" autocomplete="off" value="${esc(boardQuery)}" aria-label="Search titles"><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}F</kbd></label>
       <span class="sp"></span>
-      <button class="pill toolsbtn${hideDone ? ' filtered' : ''}" data-boardtools aria-expanded="${boardTools}" aria-label="Filter and fold">${IC.dots}</button>
+      <button class="pill toolsbtn${hideDone.size ? ' filtered' : ''}" data-boardtools aria-expanded="${boardTools}" aria-label="Filter and fold">${IC.dots}</button>
       <span class="boardtools">
-        <button class="pill" data-hidedone aria-pressed="${hideDone}">Hide done</button>
+        <span class="hidewrap"><button class="pill" data-hidedone aria-haspopup="true" aria-expanded="${hideMenu}">${hideDone.size ? 'Hide done' : 'Done shown'}${hideDone.size ? `<span class="cnt">${hideDone.size === LEVELS.length ? 'all' : hideDone.size}</span>` : ''}${IC.down}</button>
+          ${hideMenu ? `<div class="hidemenu" role="menu" aria-label="Hide done items"><p class="sub">Hide when done</p>${LEVELS.map((l) => `<button role="menuitemcheckbox" aria-checked="${hideDone.has(l)}" data-hidelevel="${l}"><span class="box">${IC.check}</span>${lvIcon(l)}${cap(l)}s</button>`).join('')}
+            <div class="hideall"><button class="btn sm" data-hideall="all">Hide all</button><button class="btn sm" data-hideall="none">Show all</button></div></div>` : ''}</span>
         <span class="pillgroup" role="group" aria-label="Fold"><button class="pill" data-expand="all">Expand all</button><button class="pill" data-expand="none">Collapse all</button><button class="pill" data-expand="reset" title="Show what is in progress, fold the rest">Reset</button></span>
       </span>
       <button class="pill addepic" data-addroot aria-label="Add an epic">${IC.plus}<span>Epic</span></button></div>
@@ -672,13 +686,24 @@ function inlinePatch(i: Item, field: string, f: FormData): Record<string, unknow
   void i;
   return {};
 }
+/** What is directly under an item, in the item panel. Done children are always listed here. */
+function childrenSection(i: Item) {
+  const next = NEXT_LEVEL[i.level], kids = v.children(i.id);
+  if (!next || (!kids.length && !i.moreToCome)) return '';
+  const row = (c: Item, n: number) => {
+    const under = v.children(c.id), done = under.filter((x) => x.status === 'done').length;
+    return `<li${c.status === 'done' ? ' class="isdone"' : ''}>${stIcon(c)}${i.childOrder === 'ordered' ? `<span class="num">${n + 1}</span>` : ''}<button class="lb" data-open="${esc(c.id)}">${esc(c.title)}</button>${under.length ? `<span class="sub" title="${done} of ${under.length} ${NEXT_LEVEL[c.level]}s done">${done}/${under.length}</span>` : ''}</li>`;
+  };
+  return `<div class="sec"><div class="sech"><h3>${cap(next)}s${kids.length ? ` <span class="kidcount">${kids.filter((c) => c.status === 'done').length} of ${kids.length} done</span>` : ''}</h3></div>
+    <ul class="list kids">${kids.map(row).join('')}${i.moreToCome ? `<li class="moreli"><span class="st more">${IC.more}</span>More ${next}s to come</li>` : ''}</ul></div>`;
+}
 function drawer(id: string) {
   const i = v.get(id);
   if (!i) return;
   if (drawerId !== id) inline = null;
   drawerId = id;
   const b = v.blockers(i), anc = v.ancestors(i).reverse(), fr = v.forecast(i), ce = v.childEstimate(i);
-  const need = v.dependents(id), st = v.subtasks(id), inh = anc.filter((a) => a.context);
+  const need = v.dependents(id), inh = anc.filter((a) => a.context);
   const li = (x: Item, rm?: string) => `<li>${stIcon(x)}${lvIcon(x.level)}<button class="lb" data-open="${esc(x.id)}">${esc(x.title)}</button><span class="sub">${esc(v.root(x).title)}</span>${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
   const opt = (val: string, label: string, cur?: string) => `<option value="${esc(val)}"${(cur ?? '') === val ? ' selected' : ''}>${esc(label)}</option>`;
   const ed = (field: string, shown: string, label: string) => inline === field ? inlineEditor(i, field)
@@ -707,10 +732,10 @@ function drawer(id: string) {
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
     ${text('description', 'Expected outcome', i.description, 'Not written yet. Click to write what this should deliver.')}
     ${i.outcome || i.status !== 'todo' || inline === 'outcome' ? text('outcome', 'Actual outcome', i.outcome, 'Written when it is done.') : ''}
+    ${childrenSection(i)}
     <div class="sec"><div class="sech"><h3>Waits on</h3><button class="btn sm" data-deps="${esc(i.id)}">${IC.in}${i.dependsOn.length ? 'Change' : 'Add'}</button></div>
       ${b.length ? `<ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>` : '<p class="sub" style="margin:0">Nothing. Ready as soon as it is next.</p>'}</div>
     ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
-    ${st.length || (i.moreToCome && i.level === 'task') ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}${i.moreToCome && i.level === 'task' ? `<li class="moreli"><span class="st more">${IC.more}</span>More subtasks to come</li>` : ''}</ul></div>` : ''}
     ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
     ${i.sessions.length ? `<div class="sec"><div class="sech"><h3>Chats</h3><button class="btn sm" data-addchat="${esc(i.id)}">${IC.plus}Add link</button></div><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
     <div class="sec"><h3>Comments</h3>
@@ -1071,7 +1096,7 @@ function statusDialog(id: string, pickDone = false) {
     <div class="stopts" role="group" aria-label="Status">${opt('todo', v.isReady(i) ? 'ready' : 'wait')}${opt('in_progress', 'doing')}${opt('done', 'done')}</div>
     ${askOutcome ? `<form class="form" id="doneform">
       <label>Actual outcome<textarea name="outcome" rows="4" placeholder="Where the work lives, or a short note on what came out of it.">${esc(i.outcome ?? '')}</textarea></label>
-      <div class="acts2"><button class="go primary" type="submit">${IC.done}Mark done</button></div>
+      <div class="acts2"><button class="go primary" type="submit">${IC.check}Mark done</button></div>
     </form>` : ''}`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
@@ -1305,7 +1330,8 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-addchat],[data-move],[data-moveto],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
+    if (hideMenu && !target.closest('.hidewrap')) closeHideMenu();
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-hidelevel],[data-hideall],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-addchat],[data-move],[data-moveto],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -1403,7 +1429,16 @@ function bindEvents() {
     if ('addroot' in ds) { addDialog(null); return; }
     if (ds.focus) { focusId = focusId === ds.focus ? null : ds.focus; render(); return; }
     if ('unfocus' in ds) { focusId = null; render(); return; }
-    if ('hidedone' in ds) { hideDone = !hideDone; render(); return; }
+    if ('hidedone' in ds) { hideMenu = !hideMenu; render(); return; }
+    if (ds.hidelevel || ds.hideall) {
+      const l = ds.hidelevel as Level | undefined;
+      if (l) { if (!hideDone.delete(l)) hideDone.add(l); }
+      else { hideDone.clear(); if (ds.hideall === 'all') for (const x of LEVELS) hideDone.add(x); }
+      try { localStorage.setItem('hideDone', JSON.stringify([...hideDone])); } catch { /* storage unavailable */ }
+      render();
+      if (l) document.querySelector<HTMLElement>(`[data-hidelevel=${l}]`)?.focus();
+      return;
+    }
     if (ds.expand) {
       if (ds.expand === 'reset') defaultOpen();
       else { open.clear(); if (ds.expand === 'all') for (const i of tracker.items) if (hasKids(i)) open.add(i.id); }
@@ -1644,6 +1679,7 @@ function bindEvents() {
     }
     if (t.id === 'boardsearch' && e.key === 'Escape') { boardQuery = ''; (t as HTMLInputElement).value = ''; $('tree').innerHTML = treeHtml(); return; }
     if (e.key !== 'Escape') return;
+    if (hideMenu) { closeHideMenu(); document.querySelector<HTMLElement>('[data-hidedone]')?.focus(); return; }
     if ($('dlg').classList.contains('on')) { if (!dlgLock) closeDialog(); return; }
     if (document.body.classList.contains('open')) closeDrawer();
   });
