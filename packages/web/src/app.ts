@@ -25,7 +25,7 @@ let v: TrackerView;
 let view: View = 'board';
 let filter = 'all';
 let tlLevel: 'epic' | 'feature' | 'task' = 'epic';
-let hideDone = false;
+let hideDone = true;
 let focusId: string | null = null;
 let showSettings = false;
 let drawerId: string | null = null;
@@ -49,7 +49,8 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const when = (iso: string) => {
   const d = new Date(iso), sameDay = iso.slice(0, 10) === new Date().toISOString().slice(0, 10);
   const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  return sameDay ? time : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
+  const year = d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {};
+  return sameDay ? time : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...year })} ${time}`;
 };
 
 /* ---------- loading ---------- */
@@ -197,7 +198,17 @@ function vReady() {
 }
 
 /* ---------- board ---------- */
-const hasKids = (i: Item) => v.children(i.id).length > 0;
+/** Items that show although done items are hidden: what is open or just searched for, and its parents. */
+function keptIds(): Set<string> {
+  const out = new Set<string>();
+  for (const id of [flashId, drawerId, focusId]) {
+    const i = id && v.get(id);
+    if (i) for (const x of [i, ...v.ancestors(i)]) out.add(x.id);
+  }
+  return out;
+}
+const hiddenRow = (i: Item, kept: Set<string>) => hideDone && i.status === 'done' && !kept.has(i.id);
+const hasKids = (i: Item) => { const kept = keptIds(); return v.children(i.id).some((c) => !hiddenRow(c, kept)); };
 /** The placeholder child of an item that expects more children later. */
 function moreRow(p: Item, d: number) {
   const nx = NEXT_LEVEL[p.level] ?? 'item';
@@ -219,7 +230,7 @@ function marked2(title: string, q: string) {
   return i < 0 ? esc(title) : `${esc(title.slice(0, i))}<mark>${esc(title.slice(i, i + q.length))}</mark>${esc(title.slice(i + q.length))}`;
 }
 function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } | null, q = '', context = false) {
-  const has = hasKids(i);
+  const has = q ? v.children(i.id).length > 0 : hasKids(i);
   const p = i.parentId ? v.get(i.parentId) : undefined;
   const num = p && p.childOrder === 'ordered' && i.level !== 'subtask' ? v.work(p.id).indexOf(i) + 1 : null;
   const nd = i.dependsOn.length, nn = v.dependents(i.id).length;
@@ -230,15 +241,16 @@ function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } |
   const pct = pg && pg.done > 0 && pg.done < pg.total ? Math.min(99, Math.max(1, Math.round((pg.done / pg.total) * 100))) : null;
   return `<div class="${cls}" id="row-${esc(i.id)}" style="--d:${d};--c:${colorOf(i)}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
     <button class="chev${has && !q ? '' : ' none'}" data-fold="${esc(i.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(i.title)}"${has && !q ? '' : ' tabindex="-1"'}>${IC.chev}</button>
-    ${stIcon(i)}${i.level === 'epic' ? '<span class="edot"></span>' : ''}${num ? `<span class="num">${num}</span>` : ''}
+    ${stIcon(i)}${num ? `<span class="num">${num}</span>` : ''}
     <button class="tn" ${q ? `data-sfocus="${esc(i.id)}"` : `data-open="${esc(i.id)}"`}>${marked2(i.title, context ? '' : q)}</button>
     <span class="tm">${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}${pct !== null ? `<span class="pct" title="${pg!.done} of ${pg!.total} done"><i style="--p:${pct}%"></i>${pct}%</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
       ${nd || nn ? `<button class="dep${openD ? ' open' : ''}" data-focus="${esc(i.id)}" aria-label="Dependencies of ${esc(i.title)}">${nd ? IC.in + nd : ''}${nn ? IC.out + nn : ''}</button>` : ''}</span>
     <button class="add${nx && !q ? '' : ' none'}" ${nx && !q ? `data-add="${esc(i.id)}" aria-label="Add ${nx}" title="Add ${nx}"` : 'tabindex="-1" aria-hidden="true"'}>${IC.plus}</button></div>`;
 }
 function treeRows(pid: string | null, d: number, out: string[], rel: { dep: Set<string>; need: Set<string> } | null) {
+  const kept = keptIds();
   for (const c of v.children(pid)) {
-    if (hideDone && c.status === 'done' && c.id !== flashId) continue;
+    if (hiddenRow(c, kept)) continue;
     out.push(trow(c, d, rel));
     if (open.has(c.id) && hasKids(c)) { treeRows(c.id, d + 1, out, rel); if (c.moreToCome && c.status !== 'done') out.push(moreRow(c, d + 1)); }
   }
@@ -332,6 +344,8 @@ function pctOf(i: Item): number | null {
   const p = v.progress(i);
   return p.total ? Math.round((p.done / p.total) * 100) : null;
 }
+/** Where the timeline was scrolled to, in days since 1970, so redrawing doesn't jump. */
+let tlSpot: { level: string; day: number; top: number } | null = null;
 function drawTimeline() {
   const el = document.getElementById('tl');
   if (!el) return;
@@ -374,7 +388,8 @@ function drawTimeline() {
       for (const t of v.work(c.id)) { const tb = bar(t); if (tb) { put(t, tb, y, 9, true); y += 15; } }
       y += 4;
     }
-    const ob = own(ep) ?? sp, bx = X(ob.s), bw = Math.max(X(ob.e) - bx, 40);
+    // The box holds the epic's own dates and everything drawn in it, also work from before its start.
+    const ob = own(ep) ?? sp, bx = X(minDate(ob.s, sp.s)), bw = Math.max(X(maxDate(ob.e, sp.e)) - bx, 40);
     out.unshift(`<div class="ebox" style="left:${bx - 6}px;top:${top}px;width:${bw + 12}px;height:${y - top + 4}px;--c:${colorOf(ep)}"></div>`);
     const epc = pctOf(ep);
     out.push(`<button class="elab" style="left:${bx}px;top:${top + 6}px;--c:${colorOf(ep)}" data-open="${esc(ep.id)}"><span class="edot"></span>${esc(ep.title)}${epc !== null && epc > 0 && epc < 100 ? `<span class="bpc">${epc}%</span>` : ''}${v.runsPastPlannedEnd(ep) ? '<span class="w" title="Runs past planned end"></span>' : ''}</button>`);
@@ -383,13 +398,20 @@ function drawTimeline() {
   const H = Math.max(y + 10, 160), months: string[] = [];
   for (let m = T0; X(m) < W; m = addDays(m, 32).slice(0, 8) + '01') {
     const d = toDate(m), mo = d.getUTCMonth();
-    if (tlLevel !== 'epic' || mo % 3 === 0) months.push(`<div class="mon" style="left:${X(m)}px"><span>${d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })}${mo === 0 ? ' ' + d.getUTCFullYear() : ''}</span></div>`);
+    if (tlLevel !== 'epic' || mo % 3 === 0) months.push(`<div class="mon${mo === 0 ? ' yr' : ''}" style="left:${X(m)}px"><span>${d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })}${mo === 0 ? ' ' + d.getUTCFullYear() : ''}</span></div>`);
   }
   const lines = (tracker.lines ?? []).map((l) => `<div class="tline" style="left:${X(l.date)}px;height:${H}px"></div>
     <button class="tlbadge" style="left:${X(l.date)}px" data-line="${esc(l.id)}" title="${esc(`${l.name} · ${fmt(l.date)}${l.note ? `\n${l.note}` : ''}`)}" aria-label="${esc(`${l.name}, ${fmt(l.date)}`)}">${esc(l.emoji || '📍')}</button>`).join('');
   el.innerHTML = `<div class="canvas" style="width:${W}px;height:${H}px">${months.join('')}${lines}<div class="today" style="left:${X(today())}px;height:${H}px"></div>${out.join('')}</div>`;
-  el.scrollLeft = Math.max(0, X(today()) - el.clientWidth * (tlLevel === 'epic' ? 0.7 : 0.4));
-  el.scrollTop = focusY ? focusY - 30 : 0;
+  // Start around today; after that, stay where the reader left it, also when the first month changes.
+  const day0 = toDate(T0).getTime() / 864e5;
+  if (tlSpot?.level === tlLevel) { el.scrollLeft = (tlSpot.day - day0) * ppd; el.scrollTop = tlSpot.top; }
+  else {
+    el.scrollLeft = Math.max(0, X(today()) - el.clientWidth * (tlLevel === 'epic' ? 0.7 : 0.4));
+    el.scrollTop = focusY ? focusY - 30 : 0;
+  }
+  const level = tlLevel;
+  el.onscroll = () => { tlSpot = { level, day: day0 + el.scrollLeft / ppd, top: el.scrollTop }; };
 }
 function lineDialog(id?: string) {
   const l = (tracker.lines ?? []).find((x) => x.id === id);
@@ -605,7 +627,14 @@ function settingsNav() {
 }
 
 /* ---------- item detail ---------- */
-const dr = (r: { start?: string; end?: string }) => r.start ? esc(fmt(r.start, false)) + (r.end && r.end !== r.start ? '–' + esc(fmt(r.end, false)) : '') : '';
+/** A period in words. The year is left out only when all of it is this year, and named once when both ends share it. */
+const dr = ({ start: a, end: b }: { start?: string; end?: string }) => {
+  if (!a) return '';
+  const other = a.slice(0, 4) !== today().slice(0, 4);
+  if (!b || b === a) return esc(fmt(a, other));
+  const across = a.slice(0, 4) !== b.slice(0, 4);
+  return `${esc(fmt(a, across))} – ${esc(fmt(b, across || other))}`;
+};
 /** The editor for one field of the drawer, edited in place. */
 function inlineEditor(i: Item, field: string) {
   const btns = '<div class="inlacts"><button class="btn sm" type="button" data-inlcancel>Cancel</button><button class="go primary sm" type="submit">Save</button></div>';
@@ -745,7 +774,7 @@ function startPrompt(i: Item, type: string): string {
   const p = i.parentId ? v.get(i.parentId) : undefined;
   const g = p?.parentId ? v.get(p.parentId) : undefined;
   L.push('', 'WHERE IT SITS');
-  if (!p) L.push(`A ${i.level} at the top of the tracker.`);
+  if (!p) L.push(`${i.level === 'epic' ? 'An' : 'A'} ${i.level} at the top of the tracker.`);
   else {
     L.push(`Part of the ${p.level} "${p.title}"${g ? `, in the ${g.level} "${g.title}"` : ''}.`);
     const sib = i.level === 'subtask' ? v.subtasks(p.id) : v.work(p.id), others = sib.filter((x) => x !== i);
@@ -798,8 +827,9 @@ function startPrompt(i: Item, type: string): string {
   }
 
   L.push('');
-  if (next) L.push(`If I haven't said so, ask me first whether to plan the ${next}s under this ${i.level} or to do the work.`);
-  L.push(`Start with start_session("${i.id}", "${type}") on the tracker MCP server.`);
+  L.push('HOW TO START', `1. Call start_session("${i.id}", "${type}") on the tracker MCP server, and do what its "Start here" says.`,
+    next ? `2. If I haven't said so, ask me whether to plan the ${next}s under this ${i.level} or to do the work.` : '2. This is one step of the work.',
+    `3. Before you go on, read the guide for it: ${next ? 'read_guide("plan") or read_guide("work")' : 'read_guide("work")'}.`);
   return L.join('\n');
 }
 function openStart(id: string, keep = false) {
@@ -825,7 +855,7 @@ function openStart(id: string, keep = false) {
     <div class="acts">${links ? `<a class="go primary" ${linkAttrs(links.open)} data-launchcopy="launch-text">${IC.play}Open ${esc(h!.name)}</a>${links.project ? `<a class="btn" ${linkAttrs(links.project)} data-launchcopy="launch-text">${IC.ext}Open in the project</a>` : ''}` : ''}<button class="btn" data-copy="launch-text">${IC.copy}Copy prompt</button></div>
     <p class="sub hint">${!links ? 'Add Claude or Codex under Settings, Access to open it from here.'
       : `${links.fills ? 'The prompt is filled in.' : 'The prompt is copied; paste it in the app.'}${links.project ? ' “Open in the project” opens your project with the prompt copied, so paste it there.' : ''} <a href="${esc(links.web)}" target="_blank" rel="noopener" data-launchcopy="launch-text">Use the browser instead</a>`}</p>
-    <form class="form chatform" id="chatform" data-id="${esc(i.id)}"><label>Chat link, so you can continue it from here<span class="linkrow"><input name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://claude.ai/chat/…"><button class="btn" type="submit">Save</button></span></label></form>
+    <form class="form chatform" id="chatform" data-id="${esc(i.id)}"><label>Chat link. Claude adds it by itself when it can; otherwise paste it here<span class="linkrow"><input name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://claude.ai/chat/…"><button class="btn" type="submit">Save</button></span></label></form>
     <details${briefOpen ? ' open' : ''} id="briefdet"><summary>What the agent gets</summary><pre class="brief">${esc(buildBrief(v, i, { sessionType: start.type, harnessId: h?.id }))}</pre></details>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
@@ -1159,13 +1189,17 @@ function keyInfo(hid: string, kid: string) {
   $('dlgscrim').classList.add('on');
 }
 /* ---------- routing ---------- */
+let shownView: View | null = null; // redrawing the same page keeps its scroll position
 function render() {
   const fns: Record<View, () => string> = { ready: vReady, board: vBoard, timeline: vTimeline, general: vGeneral, access: vAccess, guides: vGuides, backups: vBackups };
+  const y = window.scrollY, same = view === shownView;
+  shownView = view;
   $('main').innerHTML = fns[view]();
   for (const b of document.querySelectorAll<HTMLElement>('#tabs button,#stabs button')) b.setAttribute('aria-current', String(b.dataset.view === view));
   settingsNav();
   measureHeader();
   if (view === 'timeline') drawTimeline();
+  if (same) window.scrollTo(0, y);
   if (view === 'board' && flashId) {
     const id = flashId;
     document.getElementById(`row-${id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1232,7 +1266,7 @@ function chatDialog(id: string) {
   const i = v.get(id);
   if (!i) return;
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Add a chat</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
-    <p class="sub" style="margin:0 0 12px">Paste the address of a chat about ${esc(i.title)}: a claude.ai chat, or a Codex link like codex://threads/…</p>
+    <p class="sub" style="margin:0 0 12px">Paste the address of a chat about ${esc(i.title)}: a claude.ai/chat link, or a Codex link like codex://threads/…. A share link doesn't work. Easier: ask Claude in that chat to link itself to ${esc(id)}.</p>
     <form class="form" id="chatform" data-id="${esc(id)}"><label>Link<input name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" required placeholder="https://claude.ai/chat/…"></label>
       <div class="acts2"><button class="go primary" type="submit">Save</button></div></form>`;
   $('dlg').classList.add('on');

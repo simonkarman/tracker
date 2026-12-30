@@ -1,5 +1,5 @@
 import {
-  NEXT_LEVEL, TrackerView, appOf, appOfUrl, levelsAfterMove, moreToComeDefault, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
+  NEXT_LEVEL, TrackerView, appOf, appOfUrl, isShareLink, levelsAfterMove, moreToComeDefault, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
   type Author, type DeletedEntry, type Item, type Level,
 } from '@tracker/core';
 import { VersionConflict, type Store } from './store/store.ts';
@@ -338,6 +338,7 @@ export function checkLink(raw: string): string {
   if (!m || ['javascript', 'data', 'vbscript', 'file', 'blob'].includes(m[1].toLowerCase())) {
     throw new UserError('A session link must be a web address or an app link, like https://claude.ai/chat/… or codex://threads/….');
   }
+  if (isShareLink(url)) throw new UserError('That is a share link: a copy to read, not the chat itself. Ask Claude in that chat to link itself to this item, or copy the address of the chat from claude.ai in the browser.');
   if (url.length > 2000) throw new UserError('That link is too long.');
   return url;
 }

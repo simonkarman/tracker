@@ -53,7 +53,7 @@ test('forecast respects capacity and dependencies', () => {
 test('brief has every layer in order', () => {
   const v = new TrackerView(tracker(items), '2026-11-28');
   const b = buildBrief(v, v.get('t-2')!, { sessionId: 't-2~1' });
-  const order = ['# KMR Tracker', '## Guides', '## Session workflow', '## This tracker', '## Harness: Claude', '## Session type: Car', '## Epic: Story', '## Feature: Aldous graves', '## Your task: Second grave'];
+  const order = ['# KMR Tracker', '## Start here', '## Guides', '## This tracker', '## Harness: Claude', '## Session type: Car', '## Epic: Story', '## Feature: Aldous graves', '## Your task: Second grave'];
   let last = -1;
   for (const h of order) { const at = b.indexOf(h); assert.ok(at > last, `${h} out of order`); last = at; }
   assert.match(b, /1\. Rework Aldous \(t-1, ready\)/);
@@ -64,7 +64,8 @@ test('brief shows an item\'s actual outcome, apart from its expected outcome', (
   const v = new TrackerView(tracker(items.map((i) => i.id === 't-1'
     ? { ...i, status: 'in_progress' as const, description: 'Make: graves.', outcome: 'Half the graves placed.' } : i)), '2026-11-28');
   const b = buildBrief(v, v.get('t-1')!);
-  assert.match(b, /1\. Expected outcome\./);
+  assert.doesNotMatch(b, /no expected outcome yet/);
+  assert.match(buildBrief(v, v.get('t-2')!), /no expected outcome yet/);
   assert.match(b, /## Your task: Rework Aldous[^]*Make: graves\.\nActual outcome so far: Half the graves placed\./);
 });
 

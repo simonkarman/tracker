@@ -28,6 +28,21 @@ test('chat links open in their app; unsafe ones never', () => {
   assert.equal(latestChat([s('https://claude.ai/chat/1'), s('https://claude.ai/chat/2'), s()])!.url, 'https://claude.ai/chat/2');
 });
 
+test('a share link is not a chat to continue', () => {
+  const s = (url: string) => ({ id: 'x', harness: 'claude', type: 'car', startedAt: '', url });
+  assert.equal(latestChat([s('https://claude.ai/share/1')]), undefined);
+  assert.equal(latestChat([s('https://claude.ai/chat/1'), s('https://claude.ai/share/2')])!.url, 'https://claude.ai/chat/1');
+});
+
+test('every guide a brief, tool or guide names exists', async () => {
+  const fs = await import('node:fs');
+  const { FRAMEWORK } = await import('../src/index.ts');
+  const ids = FRAMEWORK.guides.map((g) => g.id);
+  for (const f of ['../src/brief.ts', '../../backend/src/mcp/tools.ts', '../../web/src/app.ts']) {
+    for (const m of fs.readFileSync(new URL(f, import.meta.url), 'utf8').matchAll(/read_guide(?:\(| )"([a-z-]+)"/g)) assert.ok(ids.includes(m[1]), `${m[1]} in ${f}`);
+  }
+});
+
 test('apps and project ids', () => {
   assert.equal(appOf({ id: 'claude' }), 'claude');
   assert.equal(appOf({ id: 'claude-code' }), undefined);

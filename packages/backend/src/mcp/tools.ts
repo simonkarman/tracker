@@ -53,14 +53,14 @@ const reqStr = (a: Json, k: string) => {
 export const TOOLS: ToolDef[] = [
   {
     name: 'list_guides', title: 'List guides', readOnly: true,
-    description: 'Guides teach how to work with this tracker; they work like skills. Returns each guide\'s id and when to read it.',
+    description: 'Guides teach how to work with this tracker; there is one per thing you do. Returns each guide\'s id and when to read it.',
     inputSchema: obj({}),
     run: async () => json(FRAMEWORK.guides.map((g) => ({ id: g.id, name: g.name, description: g.description }))),
   },
   {
     name: 'read_guide', title: 'Read a guide', readOnly: true,
     description: 'Read one guide in full, by id (see list_guides).',
-    inputSchema: obj({ id: str('Guide id, e.g. "finish-session".') }, ['id']),
+    inputSchema: obj({ id: str('Guide id: basics, plan, work, write or finish.') }, ['id']),
     run: async (_s, a) => {
       const g = guideById(reqStr(a, 'id'));
       if (!g) throw new UserError(`No guide ${a.id}. Known: ${FRAMEWORK.guides.map((x) => x.id).join(', ')}.`);
@@ -73,7 +73,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: obj({
       itemId: str('The item to work on.'),
       sessionType: str('Kind of session, e.g. "car" or "desk". Defaults to the item\'s own.'),
-      url: str('A link back to this chat, if you know it: the claude.ai chat or Claude Code session URL, or codex://threads/<thread id>. The owner opens it from the tracker.'),
+      url: str('The link to this chat, if you know it: https://claude.ai/chat/<id> (in Claude, read_conversation with conversation_id "current" returns it) or codex://threads/<thread id>. Never a share link.'),
     }, ['itemId']),
     run: async (s, a) => {
       const r = await s.startSession(reqStr(a, 'itemId'), a.sessionType as string | undefined, a.url as string | undefined);
@@ -83,14 +83,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'end_session', title: 'End a session', readOnly: false,
-    description: 'Close a session after the finish-session steps. Does not change the item\'s status.',
+    description: 'Close a session, when the owner asks to finish (read_guide "finish" first). Does not change the item\'s status.',
     inputSchema: obj({ sessionId: str('The session id from start_session, e.g. "t-abc123~2".') }, ['sessionId']),
     run: async (s, a) => { await s.endSession(reqStr(a, 'sessionId')); return 'Session closed.'; },
   },
   {
     name: 'link_session', title: 'Link a session to its chat', readOnly: false,
     description: 'Save the link back to the chat of a session, so the owner can open it from the tracker. Use it when you learn the link after start_session. An empty url removes the link.',
-    inputSchema: obj({ sessionId: str('The session id from start_session, e.g. "t-abc123~2".'), url: str('https://claude.ai/chat/<id>, https://claude.ai/code/<session>, codex://threads/<thread id>, or another link to the chat.') }, ['sessionId', 'url']),
+    inputSchema: obj({ sessionId: str('The session id from start_session, e.g. "t-abc123~2".'), url: str('https://claude.ai/chat/<id>, codex://threads/<thread id>, or another link to the chat itself. In Claude, read_conversation with conversation_id "current" returns it. Never a share link.') }, ['sessionId', 'url']),
     run: async (s, a) => { await s.linkSession(reqStr(a, 'sessionId'), String(a.url ?? '')); return a.url ? 'Session linked.' : 'Link removed.'; },
   },
   {
@@ -142,14 +142,14 @@ export const TOOLS: ToolDef[] = [
       const v = await s.view();
       const ready = v.tracker.items.filter((i) => v.isUnit(i) && v.isReady(i) &&
         (!a.sessionType || (v.estimateOf(i)?.[a.sessionType as string] ?? 0) > 0 || i.sessionType === a.sessionType));
-      if (!v.tracker.items.length) return 'The tracker has no items yet. Create an epic with create_item (read_guide "new-item" first).';
+      if (!v.tracker.items.length) return 'The tracker has no items yet. Create an epic with create_item (read_guide "plan" first).';
       if (!ready.length) return 'Nothing is ready right now' + (a.sessionType ? ` for ${a.sessionType} sessions` : '') + '. find_items with status "in_progress" shows work to continue.';
       return json(ready.map((i) => line(v, i)));
     },
   },
   {
     name: 'create_item', title: 'Create an item', readOnly: false,
-    description: 'Create an epic, feature, task or subtask. Agree it with the owner first (read_guide "new-item"). parentId is null only for epics and sagas.',
+    description: 'Create an epic, feature, task or subtask. Agree it with the owner first (read_guide "write" before your first one). parentId is null only for epics and sagas.',
     inputSchema: obj({
       parentId: { type: ['string', 'null'], description: 'Parent item id, or null for an epic or saga.' },
       level: str('saga | epic | feature | task | subtask'),
@@ -162,7 +162,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'update_item', title: 'Update an item', readOnly: false,
-    description: 'Change fields on an item. Pass expectedVersion from your last read so you never overwrite someone else\'s change.',
+    description: 'Change fields on an item, or move it (read_guide "write" before your first change). Pass expectedVersion from your last read so you never overwrite someone else\'s change.',
     inputSchema: obj({ id: str('Item id.'), fields: fieldsSchema, expectedVersion: { type: 'number', description: 'The version you last read.' } }, ['id', 'fields']),
     run: async (s, a) => {
       const i = await s.updateItem(reqStr(a, 'id'), a.fields as ItemPatch, a.expectedVersion as number | undefined);

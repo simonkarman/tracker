@@ -101,7 +101,7 @@ test('a full session through the tools', async () => {
   assert.deepEqual(past.item.actual, { start: '2025-01-06', end: '2025-03-28' });
   const otherBrief = (await call(h, 'get_brief', { itemId: t2.created })).text;
   assert.match(otherBrief, /## Harness: Claude/);
-  const guide = await call(h, 'read_guide', { id: 'finish-session' });
+  const guide = await call(h, 'read_guide', { id: 'finish-session' /* its old name still works */ });
   assert.match(guide.text, /# Finish a session/);
 });
 
@@ -278,7 +278,8 @@ test('sessions on every level and defaults for new items', async () => {
   assert.equal((await get(task.created)).moreToCome, undefined);
   assert.match((await get(epic.created)).color, /^#[0-9a-f]{6}$/);
   const brief = (await call(h, 'start_session', { itemId: feat.created, sessionType: 'desk' })).text;
-  assert.match(brief, /plan or do/);
+  assert.match(brief, /Plan or do\?/);
+  assert.match(brief, /read_conversation/);
   assert.match(brief, /Board \(t-/);
   const f = await get(feat.created);
   assert.equal(f.status, 'in_progress');
@@ -295,6 +296,7 @@ test('a chat link can be added to any item, and the AI that starts next joins it
   const api = apiHandler(() => store, 'kmr');
   const post = (body: unknown) => api(event('POST', `/api/items/${epic.id}/chat`, body, undefined));
   assert.equal((await post({ url: 'javascript:alert(1)' })).statusCode, 400);
+  assert.match(JSON.parse((await post({ url: 'https://claude.ai/share/9a0c0467-232b-47e5-ac9a-48b72aacecb6' })).body!).error, /share link/);
   const a = JSON.parse((await post({ url })).body!);
   assert.equal(a.sessions.length, 1);
   assert.equal(a.sessions[0].harness, 'claude');

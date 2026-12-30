@@ -58,6 +58,9 @@ export function startLinks(h: Pick<Harness, 'id' | 'preset' | 'project'>, prompt
   return undefined;
 }
 
+/** A share link is a copy to read, under an id of its own, so it never leads back to the chat. */
+export const isShareLink = (url: string): boolean => /^(?:https|claude):\/\/(?:claude\.ai|chatgpt\.com|chat\.openai\.com)\/share\//i.test(url.trim());
+
 /** How to open an existing chat: in its app, and in the browser when that is somewhere else. */
 export function chatLink(url: string, device: Device): { label: string; href: string; web?: string } | undefined {
   const chat = /^(?:https|claude):\/\/claude\.ai\/chat\/([\w-]+)/i.exec(url);
@@ -77,4 +80,4 @@ export function appOfUrl(url: string): HarnessApp | undefined {
 }
 
 /** The newest chat of an item that can be opened again. */
-export const latestChat = (sessions: Session[]): Session | undefined => [...sessions].reverse().find((s) => s.url && chatLink(s.url, 'desktop'));
+export const latestChat = (sessions: Session[]): Session | undefined => [...sessions].reverse().find((s) => s.url && !isShareLink(s.url) && chatLink(s.url, 'desktop'));

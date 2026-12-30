@@ -2,6 +2,7 @@ import type { Item } from './model.ts';
 import type { TrackerView } from './derive.ts';
 import { FRAMEWORK } from './guides.ts';
 import { NEXT_LEVEL } from './ids.ts';
+import { appOf } from './links.ts';
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -13,12 +14,12 @@ export function serverInstructions(trackerName: string): string {
   return [
     `This is ${trackerName}, a work tracker. The owner starts and guides every session.`,
     'To work on an item, call start_session(itemId, sessionType): it returns a brief with all context.',
-    'Guides work like skills: list_guides shows them, read_guide(id) reads one. Read how-it-works once if the tracker is new to you.',
+    'Guides work like skills: list_guides shows them, read_guide(id) reads one. Read the one for what you are about to do.',
     'Before every write, tell the owner exactly what you will write and wait for their go.',
   ].join('\n');
 }
 
-/** The session brief: everything a session needs, in a fixed order (see the "context" guide). */
+/** The session brief: everything a session needs, in a fixed order. */
 /**
  * opts.harnessId: the harness actually running the session (from its key). Falls back to the
  * item's own harness, e.g. when the web app shows a preview.
@@ -37,26 +38,23 @@ export function buildBrief(v: TrackerView, item: Item, opts: { sessionType?: str
   L.push(`# ${t.name}`);
   L.push(`You're in ${opts.sessionId ? `session ${opts.sessionId}` : 'a session'} on ${item.level} ${item.id} from ${t.name}.` +
     (ty ? ` This is a ${ty.name.toLowerCase()} session of about ${ty.minutes} minutes.` : '') + ' The owner started it and guides it.');
-  if (next) L.push('', `**A session can plan or do.** Planning works out the ${next}s under this ${item.level}; doing is the work itself. The owner chooses. If their message doesn't say which, ask first.`);
   const session = opts.sessionId ? item.sessions.find((x) => x.id === opts.sessionId) : undefined;
+  const steps: string[] = [];
   if (session && !session.url) {
-    L.push(`If you know the link to this chat, save it with link_session("${session.id}", url) so the owner can jump back to it.`);
+    steps.push(harness && appOf(harness) === 'claude'
+      ? `Link this chat, so the owner can continue it from the tracker. If you have the tool read_conversation, call it with conversation_id "current" and max_turns 1: the url it returns is this chat. Then link_session("${session.id}", url). Do it without asking. If you can't find the url, skip this and don't guess.`
+      : `If you know the link to this chat, save it with link_session("${session.id}", url), so the owner can continue it from the tracker.`);
   }
+  if (next) steps.push(`Plan or do? Planning works out the ${next}s under this ${item.level}; doing is the work itself. If the owner hasn't said which, ask.`,
+    'Read the guide for it before you go on, and follow it: read_guide("plan") or read_guide("work").');
+  else steps.push('Read read_guide("work") before you go on, and follow it.');
+  if (!item.description.trim() && item.level !== 'subtask') steps.push(`This ${item.level} has no expected outcome yet. Agree it with the owner first: what to make, why, and where it goes.`);
+  steps.push('Finish only when the owner asks: read_guide("finish").');
+  L.push('', '## Start here', ...steps.map((s, n) => `${n + 1}. ${s}`),
+    `Before every${session && !session.url ? ' other' : ''} write, tell the owner exactly what you will write and wait for their go.`);
 
-  L.push('', '## Guides', 'Guides work like skills. Read one with read_guide(id) when you need it:');
+  L.push('', '## Guides', 'One per thing you do here. Read it with read_guide(id) at that moment, not all at once:');
   for (const g of FRAMEWORK.guides) L.push(`- ${g.id}: ${g.description}`);
-
-  L.push('', '## Session workflow',
-    `1. Expected outcome. The description is the expected outcome. If it doesn't say exactly what to make and where it goes, ask the owner. Save the answer with update_item("${item.id}", { description }).`);
-  if (next) L.push(
-    kids.length
-      ? `2. ${cap(next)}s. Go through the ${next}s under this ${item.level} with the owner and confirm or change them (update_item, or create_item("${item.id}", "${next}", { title })).`
-      : `2. ${cap(next)}s. There are no ${next}s yet. If the work needs them, agree them with the owner first, and add each with create_item("${item.id}", "${next}", { title }).`,
-    `   Planning: stop there, and read_guide("plan-session") for how to do it well.`,
-    `3. Doing: work on one ${next} at a time. When one is done: update_item(id, { status: "done" }).`,
-    `4. Finish, only when the owner asks: read_guide("finish-session") and follow it.`);
-  else L.push('2. Do this one step.', '3. Finish, only when the owner asks: read_guide("finish-session") and follow it.');
-  L.push('Before every write, tell the owner exactly what you will write and wait for their go.');
 
   L.push('', `## This tracker: ${t.name}`, t.description);
   if (t.context) L.push(t.context);

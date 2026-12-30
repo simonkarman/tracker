@@ -160,7 +160,7 @@ export interface HarnessKey {
  * a full guide only when it needs it.
  */
 export interface Guide {
-  id: string;                // 'finish-session'
+  id: string;                // 'finish'
   name: string;              // 'Finish a session'
   description: string;       // one line: when to read it
   body: string;              // the full guide, in markdown
@@ -242,8 +242,8 @@ export interface Tracker {
  * Session brief: what start_session returns, always in this order. Each part has one source.
  *
  * 1. Intro                      framework  what the tracker is, this session's id and type
- * 2. Guides                     framework  name + description of every guide
- * 3. Session workflow           framework  the steps of a full session, with the exact tool calls
+ * 2. Start here                 framework  link the chat, plan or do, which guide to read, what is missing
+ * 3. Guides                     framework  name + description of every guide
  * 4. This tracker               tracker    Tracker.description and Tracker.context
  * 5. Harness                    harness    Harness.context, plus harnessSettings[harness].context on the way down
  * 6. Session type               tracker    SessionType.style of the type chosen at Start
