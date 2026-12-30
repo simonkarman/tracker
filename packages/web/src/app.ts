@@ -194,6 +194,26 @@ function chatButton(i: Item, cls: string) {
   return link ? `<a class="${cls}" ${linkAttrs(link.href)} aria-label="Continue the chat on ${esc(i.title)}">${IC.play}${cls === 'go' ? 'Continue' : 'Continue chat'}</a>`
     : `<button class="${cls}" data-start="${esc(i.id)}" aria-label="Start a chat on ${esc(i.title)}">${IC.play}${cls === 'go' ? 'Start' : 'Start chat'}</button>`;
 }
+/** Shows with a small example board which items the Ready page lists, and why the others are not there. */
+function readyHelp() {
+  const row = (d: number, level: Level, k: Kind, title: string, why: string, shows = false) => `<li class="${shows ? 'shows' : ''}" style="--d:${d}">
+    <span class="st ${k}" title="${KIND[k]}">${IC[k]}</span>${lvIcon(level)}<span class="t">${title}</span><span class="why">${shows ? `<b>${IC.check}Shows</b>` : ''}${why}</span></li>`;
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h2>What is ready to start?</h2><p class="sub" style="margin:0">Work you can pick up now: nothing it waits on is still open. An example board:</p></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <ul class="readyex">
+      ${row(0, 'epic', 'ready', 'Treasure map', 'epics never show')}
+      ${row(1, 'feature', 'ready', 'Write the legend', 'has no tasks yet', true)}
+      ${row(1, 'feature', 'ready', 'Draw the island', 'its open tasks show instead')}
+      ${row(2, 'task', 'done', 'Sketch', 'done')}
+      ${row(2, 'task', 'ready', 'Draw the coast', 'nothing in its way', true)}
+      ${row(3, 'subtask', 'ready', 'North side', 'a step of its task')}
+      ${row(2, 'task', 'wait', 'Colour it in', 'waits on Draw the coast')}
+      ${row(2, 'task', 'doing', 'Name the bays', 'listed under In progress')}
+      ${row(1, 'feature', 'ready', 'Choose the paper', 'every task is done: finish it or plan more', true)}
+      ${row(2, 'task', 'done', 'Compare samples', 'done')}
+    </ul>`;
+  $('dlg').classList.add('on', 'wide');
+  $('dlgscrim').classList.add('on');
+}
 function vReady() {
   if (!tracker.items.length) return `<p class="empty">The tracker is empty. Add an epic on the Board, or ask a harness to create items.</p>`;
   // Features and tasks without open work under them. When there is some, that shows instead, never both.
@@ -203,9 +223,8 @@ function vReady() {
   const doing = units.filter((i) => i.status === 'in_progress').sort(byPath);
   const ready = units.filter((i) => v.isReady(i)).filter((i) => filter === 'all' || (v.estimateOf(i)?.[filter] ?? 0) > 0 || i.sessionType === filter).sort(byPath);
   return `<div class="ready">
-    <p class="sub readyhelp">Work you can pick up now, because nothing it waits on is still open. A feature with open tasks shows as those tasks, not as the feature itself. Subtasks stay with their task.</p>
     ${doing.length ? `<section class="rsec doing"><h2>${IC.doing}In progress</h2><ul class="rlist">${doing.map(rrow).join('')}</ul></section>` : ''}
-    <section class="rsec"><div class="bar-top"><h2 style="margin:0">Ready to start</h2><span class="sp"></span><button class="pill" data-filter="all" aria-pressed="${filter === 'all'}">All</button>${tracker.sessionTypes.map((t) => `<button class="pill" data-filter="${esc(t.id)}" aria-pressed="${filter === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
+    <section class="rsec"><div class="bar-top"><h2 style="margin:0">Ready to start</h2><button class="help" data-readyhelp aria-label="What shows up here?" title="What shows up here?">?</button><span class="sp"></span><button class="pill" data-filter="all" aria-pressed="${filter === 'all'}">All</button>${tracker.sessionTypes.map((t) => `<button class="pill" data-filter="${esc(t.id)}" aria-pressed="${filter === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
     ${ready.length ? `<ul class="rlist">${ready.map(rrow).join('')}</ul>` : '<p class="sub">Nothing ready for this kind of session.</p>'}</section></div>`;
 }
 
@@ -221,14 +240,19 @@ function keptIds(): Set<string> {
 }
 const hiddenRow = (i: Item, kept: Set<string>) => hideDone.has(i.level) && i.status === 'done' && !kept.has(i.id);
 const hasKids = (i: Item) => { const kept = keptIds(); return v.children(i.id).some((c) => !hiddenRow(c, kept)); };
+/** Adds a child, and names its level: in words with a mouse, as its icon on a touch screen. */
+function addButton(p: Item) {
+  const nx = NEXT_LEVEL[p.level]!;
+  return `<button class="addkid" data-add="${esc(p.id)}" aria-label="Add a ${nx} to ${esc(p.title)}" title="Add a ${nx} to ${esc(p.title)}">${IC.plus}${lvIcon(nx)}<span class="w">${cap(nx)}</span></button>`;
+}
 /** The placeholder child of an item that expects more children later. */
 function moreRow(p: Item, d: number) {
   const nx = NEXT_LEVEL[p.level] ?? 'item';
-  return `<div class="tr more ${esc(nx)}" data-moreof="${esc(p.id)}" style="--d:${d}" role="treeitem" aria-level="${d + 1}">
+  return `<div class="tr more ${esc(nx)}" data-moreof="${esc(p.id)}" style="--d:${d};--c:${colorOf(p)}" role="treeitem" aria-level="${d + 1}">
     <span class="chev none" aria-hidden="true">${IC.chev}</span><span class="st more">${IC.more}</span>
     <span class="tn">More ${esc(nx)}s to come</span>
     <button class="add" data-nomore="${esc(p.id)}" aria-label="Nothing more to come in ${esc(p.title)}" title="Nothing more to come">${IC.x}</button>
-    <button class="add" data-add="${esc(p.id)}" aria-label="Add ${esc(nx)}" title="Add ${esc(nx)}">${IC.plus}</button></div>`;
+    ${addButton(p)}</div>`;
 }
 /** The board's starting view: every item in progress is visible, the rest folded. */
 function defaultOpen() {
@@ -254,10 +278,10 @@ function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } |
   return `<div class="${cls}" id="row-${esc(i.id)}" style="--d:${d};--c:${colorOf(i)}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
     <button class="chev${has && !q ? '' : ' none'}" data-fold="${esc(i.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(i.title)}"${has && !q ? '' : ' tabindex="-1"'}>${IC.chev}</button>
     ${stIcon(i)}${num ? `<span class="num">${num}</span>` : ''}
-    <button class="tn" ${q ? `data-sfocus="${esc(i.id)}"` : `data-open="${esc(i.id)}"`}>${nameHtml(i, marked2(i.title, context ? '' : q))}</button>
+    <button class="tn" ${q ? `data-sfocus="${esc(i.id)}"` : `data-open="${esc(i.id)}"`}>${marked2(i.title, context ? '' : q)}</button>
     <span class="tm">${rel?.dep.has(i.id) ? '<span class="reltag first">comes first</span>' : rel?.need.has(i.id) ? '<span class="reltag after">waits for it</span>' : ''}${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}${pct !== null ? `<span class="pct" title="${pg!.done} of ${pg!.total} done"><i style="--p:${pct}%"></i>${pct}%</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
       ${nd || nn ? `<button class="dep${openD ? ' open' : ''}" data-focus="${esc(i.id)}" aria-label="Dependencies of ${esc(i.title)}">${nd ? IC.in + nd : ''}${nn ? IC.out + nn : ''}</button>` : ''}</span>
-    <button class="add${nx && !q ? '' : ' none'}" ${nx && !q ? `data-add="${esc(i.id)}" aria-label="Add ${nx}" title="Add ${nx}"` : 'tabindex="-1" aria-hidden="true"'}>${IC.plus}</button></div>`;
+    ${nx && !q ? addButton(i) : '<span class="addkid" aria-hidden="true"></span>'}</div>`;
 }
 function treeRows(pid: string | null, d: number, out: string[], rel: { dep: Set<string>; need: Set<string> } | null) {
   const kept = keptIds();
@@ -313,7 +337,7 @@ function vBoard() {
         <span class="hidewrap"><button class="pill" data-hidedone aria-haspopup="true" aria-expanded="${hideMenu}">${hideDone.size ? 'Hide done' : 'Done shown'}${hideDone.size ? `<span class="cnt">${hideDone.size === LEVELS.length ? 'all' : hideDone.size}</span>` : ''}${IC.down}</button>
           ${hideMenu ? `<div class="hidemenu" role="menu" aria-label="Hide done items"><p class="sub">Hide when done</p>${LEVELS.map((l) => `<button role="menuitemcheckbox" aria-checked="${hideDone.has(l)}" data-hidelevel="${l}"><span class="box">${IC.check}</span>${lvIcon(l)}${cap(l)}s</button>`).join('')}
             <div class="hideall"><button class="btn sm" data-hideall="all">Hide all</button><button class="btn sm" data-hideall="none">Show all</button></div></div>` : ''}</span>
-        <span class="pillgroup" role="group" aria-label="Fold"><button class="pill" data-expand="all">Expand all</button><button class="pill" data-expand="none">Collapse all</button><button class="pill" data-expand="reset" title="Show what is in progress, fold the rest">Reset</button></span>
+        <span class="pillgroup" role="group" aria-label="Fold"><button class="pill" data-expand="all" title="Unfold everything">Expand</button><button class="pill" data-expand="none" title="Fold everything">Collapse</button><button class="pill" data-expand="reset" title="Show what is in progress, fold the rest">Reset</button></span>
       </span>
       <button class="pill addepic" data-addroot aria-label="Add an epic">${IC.plus}<span>Epic</span></button></div>
     ${f ? `<div class="focusbar"><b>${nameHtml(f)}</b><span class="sub">${[f.dependsOn.filter((x) => v.get(x)).length && `waits on ${f.dependsOn.filter((x) => v.get(x)).length}`, v.dependents(f.id).length && `needed by ${v.dependents(f.id).length}`].filter(Boolean).join(' · ')}</span><span class="sp"></span><button class="btn" data-unfocus>Clear</button></div>` : ''}
@@ -1030,7 +1054,7 @@ function dragEnd(drop: boolean) {
 function bindDrag() {
   document.addEventListener('pointerdown', (e) => {
     const t = e.target as HTMLElement, row = t.closest<HTMLElement>('#tree .tr[id]');
-    if (!row || drag || e.button !== 0 || !e.isPrimary || view !== 'board' || boardQuery || t.closest('.chev,.add,.dep')) return;
+    if (!row || drag || e.button !== 0 || !e.isPrimary || view !== 'board' || boardQuery || t.closest('.chev,.add,.addkid,.dep')) return;
     drag = { id: row.id.slice(4), x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch', on: false };
     if (drag.touch) drag.timer = window.setTimeout(() => { if (drag) dragStart(); }, 400);
   });
@@ -1360,7 +1384,7 @@ function bindEvents() {
     setMenu(false);
     for (const d of document.querySelectorAll<HTMLDetailsElement>('.pop[open]')) if (!target.closest('.pop summary')) d.open = false;
     if (hideMenu && !target.closest('.hidewrap')) closeHideMenu();
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-hidelevel],[data-details],[data-hideall],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-addchat],[data-move],[data-moveto],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-hidelevel],[data-details],[data-readyhelp],[data-hideall],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-addchat],[data-move],[data-moveto],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -1458,6 +1482,7 @@ function bindEvents() {
     if ('addroot' in ds) { addDialog(null); return; }
     if (ds.focus) { focusId = focusId === ds.focus ? null : ds.focus; render(); return; }
     if ('unfocus' in ds) { focusId = null; render(); return; }
+    if ('readyhelp' in ds) { readyHelp(); return; }
     if ('details' in ds && drawerId) {
       detailsOpen = !detailsOpen;
       try { localStorage.setItem('details', detailsOpen ? '1' : '0'); } catch { /* storage unavailable */ }

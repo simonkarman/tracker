@@ -527,8 +527,7 @@ body.insettings header{background:var(--soft)}
 /* ---------- board with the item panel beside it ---------- */
 header{position:sticky;top:0;z-index:8;background:var(--bg)}
 body.insettings header{background:var(--soft)}
-.tr.sel{background:color-mix(in srgb,var(--ink) 7%,var(--bg));box-shadow:inset 3px 0 var(--ink)}
-.tr.sel .tn{font-weight:600}
+.tr.sel{background:color-mix(in srgb,var(--ink) 8%,var(--bg))}
 @media(min-width:1000px){
   body.open.split .scrim{display:none}
   body.open.split .drawer{top:var(--hh,0px);width:min(620px,44vw);transition:none;z-index:7}
@@ -599,9 +598,7 @@ a.go,a.btn{text-decoration:none}
 
 /* ---------- epics are named in their own colour ---------- */
 .ep{color:light-dark(color-mix(in oklab,var(--c) 74%,black),color-mix(in oklab,var(--c) 78%,white));font-weight:600}
-.tr.epic .ep,.elab .ep,h2 .ep{font-weight:700}
-.tr.done .ep{opacity:.7}
-.readyhelp{font-size:14px;max-width:70ch;margin:0}
+.elab .ep,h2 .ep{font-weight:700}
 
 /* ---------- item panel ---------- */
 .dh .crumbs{gap:4px 6px}
@@ -642,3 +639,39 @@ a.go,a.btn{text-decoration:none}
   .pacts .go.primary{padding:0 13px;font-size:14px}
   .pacts .pop{position:static;margin-left:auto}
 }
+
+/* ---------- board: every title reads the same; only epics are a little heavier ---------- */
+.tree .tr{font-size:16px;font-weight:400;font-style:normal;color:var(--ink);min-height:44px}
+.tree .tr.epic{font-weight:600}
+.tree .tr.done .tn{color:var(--ink)}
+.tree .tr.more,.tree .tr.more .tn{color:var(--mute);font-size:14px}
+.addkid{display:inline-flex;align-items:center;justify-content:flex-start;gap:4px;flex:none;width:86px;height:32px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--mute);font-size:13px;font-weight:500;cursor:pointer}
+span.addkid{visibility:hidden}
+.addkid:hover{background:var(--line);color:var(--ink)}
+.addkid .icon{width:14px;height:14px}
+.addkid .lv{display:none}
+@media(hover:hover){
+  .tr .addkid,.tr.more .add{opacity:0}
+  .tr:hover .addkid,.tr.sel .addkid,.tr .addkid:focus-visible,.tr.more:hover .add,.tr.more .add:focus-visible{opacity:1}
+}
+@media(hover:none){.addkid{width:46px;gap:1px;padding:0 6px}.addkid .w{display:none}.addkid .lv{display:inline-grid;color:inherit}}
+@media(min-width:601px){.boardbar .search{flex:1 1 150px}.boardbar .sp{flex:0 1 0;margin-left:-8px}.split .boardbar .search kbd{display:none}}
+
+/* ---------- what is ready ---------- */
+.help{width:24px;height:24px;border:1px solid var(--line);border-radius:50%;background:none;color:var(--mute);font-size:13px;font-weight:600;line-height:1;cursor:pointer;flex:none}
+.help:hover{color:var(--ink);border-color:var(--ink)}
+.readyex{list-style:none;margin:14px 0 0;padding:4px 0;border:1px solid var(--line);border-radius:12px;overflow-y:auto}
+.readyex li{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 12px 4px calc(var(--d)*20px + 12px);font-size:15px}
+.readyex .t{flex:1;min-width:0}
+.readyex li:not(.shows) .t{color:var(--mute)}
+.readyex .shows{background:var(--greenBg)}
+.readyex .why{font-size:13px;color:var(--mute);text-align:right;flex:0 1 auto}
+.readyex b{display:inline-flex;align-items:center;gap:3px;color:var(--green);margin-right:7px}
+.readyex b .icon{width:13px;height:13px}
+@media(max-width:480px){.readyex li{flex-wrap:wrap;padding-top:7px;padding-bottom:7px;gap:2px 7px}.readyex .why{flex-basis:100%;text-align:left;padding-left:48px}}
+/* An epic's colour runs as a line along everything in it. */
+.tree .tr{padding-left:calc(var(--d)*22px + 8px)}
+.tree .tr::after{content:'';position:absolute;left:0;top:-1px;bottom:0;width:4px;background:var(--c)}
+@media(max-width:480px){.tree .tr{padding-left:calc(var(--d)*14px + 6px)}}
+@media(hover:hover){.tr .addkid{order:1}.tr .tm{order:2}}
+.moreli{font-style:normal;font-size:14px!important}
