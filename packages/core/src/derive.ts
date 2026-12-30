@@ -1,7 +1,8 @@
 import type { HarnessId, Item, ItemId, Level, Sessions, SessionType, Tracker, WeekCapacity } from './model.ts';
-import { addDays, mondayOf, maxDate } from './dates.ts';
+import { addDays, mondayOf, maxDate, minDate } from './dates.ts';
 import { NEXT_LEVEL } from './ids.ts';
 
+export type DateSource = 'actual' | 'planned' | 'forecast';
 export type BlockReason = 'depends on' | 'parent depends on' | 'comes after';
 export interface Blocker { id: ItemId; reason: BlockReason }
 
@@ -218,6 +219,29 @@ export class TrackerView {
     walk(i);
     if (e < 0) return undefined;
     return { start: maxDate(this.weekStart(s), this.today), end: addDays(this.weekStart(e), 6) };
+  }
+  /**
+   * When an item runs, for the timeline. The start and the end are picked separately: the actual date, else
+   * the planned one, else what follows from the work under it and the forecast.
+   */
+  dates(i: Item): { start: string; end: string; startFrom: DateSource; endFrom: DateSource } | undefined {
+    const pick = (k: 'start' | 'end'): [string, DateSource] | undefined =>
+      i.actual[k] ? [i.actual[k]!, 'actual'] : i.planned[k] ? [i.planned[k]!, 'planned'] : undefined;
+    let s = pick('start'), e = pick('end');
+    if (!s || !e) {
+      const under = this.work(i.id).map((c) => this.dates(c)).filter((d) => d !== undefined);
+      const f = this.forecast(i);
+      const starts = [...under.map((d) => d.start), ...(f ? [f.start] : [])], ends = [...under.map((d) => d.end), ...(f ? [f.end] : [])];
+      if (!s && starts.length) s = [starts.reduce(minDate), 'forecast'];
+      if (!e && ends.length) e = [ends.reduce(maxDate), 'forecast'];
+    }
+    // One of the two is still unknown: started work runs until today at least, anything else is a moment.
+    if (s && !e) e = [i.status === 'in_progress' ? maxDate(s[0], this.today) : s[0], 'forecast'];
+    if (e && !s) s = [e[0], 'forecast'];
+    if (!s || !e) return undefined;
+    // The two can come from different places and cross; then the one that was set wins.
+    if (s[0] > e[0]) { if (s[1] === 'forecast') s = [e[0], s[1]]; else e = [s[0], e[1]]; }
+    return { start: s[0], end: e[0], startFrom: s[1], endFrom: e[1] };
   }
   runsPastPlannedEnd(i: Item): boolean {
     if (i.status === 'done' || !i.planned.end) return false;

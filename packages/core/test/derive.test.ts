@@ -87,3 +87,18 @@ test('more to come keeps progress below 100%', () => {
   assert.deepEqual(v.progress(v.get('f-ald')!), { done: 2, total: 3 });
   assert.deepEqual(v.progress(v.get('e-story')!), { done: 2, total: 4 });
 });
+
+test('dates come from actual, then planned, then forecast, for start and end apart', () => {
+  const mk = (o: Partial<Item>, kids: Item[] = []) => { const v = new TrackerView(tracker([item({ id: 'e-x', level: 'epic', title: 'X', estimate: { car: 1 }, ...o }), ...kids]), '2026-11-28'); return v.dates(v.get('e-x')!); };
+  assert.deepEqual(mk({ status: 'in_progress', actual: { start: '2026-10-05' }, planned: { start: '2026-10-01', end: '2027-02-01' } }),
+    { start: '2026-10-05', end: '2027-02-01', startFrom: 'actual', endFrom: 'planned' });
+  assert.deepEqual(mk({ status: 'in_progress', actual: { start: '2026-10-05' } }),
+    { start: '2026-10-05', end: '2026-11-29', startFrom: 'actual', endFrom: 'forecast' });
+  assert.deepEqual(mk({ planned: { start: '2026-11-01' } }), { start: '2026-11-01', end: '2026-11-29', startFrom: 'planned', endFrom: 'forecast' });
+  assert.equal(mk({})!.startFrom, 'forecast');
+  // Without dates of its own, finished work under it counts too.
+  assert.equal(mk({}, [item({ id: 'f-y', level: 'feature', title: 'Y', parentId: 'e-x', status: 'done', actual: { start: '2025-01-01', end: '2025-02-01' } })])!.start, '2025-01-01');
+  // A planned end before the actual start never gives a bar that runs backwards.
+  assert.equal(mk({ status: 'in_progress', actual: { start: '2026-10-05' }, planned: { end: '2026-09-01' } })!.end, '2026-10-05');
+  assert.equal(mk({ status: 'done', estimate: undefined }), undefined);
+});

@@ -151,22 +151,13 @@ const myKey = (h: Harness) => h.keys.find((k) => !k.revokedAt && k.user === curr
 const colorOf = (i: Item) => v.colorOf(i);
 type Bar = { s: string; e: string; k: 'done' | 'doing' | 'plan' };
 function bar(i: Item): Bar | null {
-  if (i.status === 'done') { const s = i.actual.start ?? i.planned.start; return s ? { s, e: i.actual.end ?? i.planned.end ?? s, k: 'done' } : null; }
-  const f = v.forecast(i);
-  if (i.status === 'in_progress') return { s: i.actual.start ?? today(), e: f ? maxDate(f.end, today()) : today(), k: 'doing' };
-  if (f) return { s: f.start, e: f.end, k: 'plan' };
-  return i.planned.start ? { s: i.planned.start, e: i.planned.end ?? i.planned.start, k: 'plan' } : null;
+  const d = v.dates(i);
+  return d ? { s: d.start, e: d.end, k: i.status === 'done' ? 'done' : i.status === 'in_progress' ? 'doing' : 'plan' } : null;
 }
-function own(i: Item): { s: string; e: string } | null {
-  const s = i.actual.start ?? i.planned.start;
-  if (!s) return bar(i);
-  if (i.status === 'done') return { s, e: i.actual.end ?? s };
-  const f = v.forecast(i);
-  return { s, e: i.planned.end ?? (f ? f.end : today()) };
-}
-function span(i: Item): Bar | null {
+/** The dates of an item together with those of everything drawn under it. */
+function span(i: Item, deep: boolean): Bar | null {
   let r = bar(i);
-  for (const c of v.work(i.id)) { const q = span(c); if (q) r = r ? { s: minDate(r.s, q.s), e: maxDate(r.e, q.e), k: r.k } : { ...q }; }
+  for (const c of v.work(i.id)) { const q = deep ? span(c, deep) : bar(c); if (q) r = r ? { ...r, s: minDate(r.s, q.s), e: maxDate(r.e, q.e) } : { ...q }; }
   return r;
 }
 
@@ -378,7 +369,7 @@ function vTimeline() {
     <button class="pill" data-addline>${IC.plus}Line</button>
     <button class="pill" data-settings aria-pressed="${showSettings}">${IC.gear}Forecast</button></div>
     <div class="tl" id="tl"></div>
-    <div class="legend lg"><span><i style="background:#14a08b;opacity:.6"></i>Done</span><span><i style="background:linear-gradient(90deg,#14a08b 0 50%,transparent 50%);box-shadow:inset 0 0 0 1.5px #14a08b"></i>In progress, filled as far as it is done</span><span><i style="box-shadow:inset 0 0 0 1.5px #14a08b"></i>Forecast</span><span><i style="outline:1.5px dashed #14a08b;outline-offset:-1.5px"></i>Waiting</span></div>
+    <div class="legend lg"><span><i style="background:#14a08b;opacity:.6"></i>Done</span><span><i style="background:linear-gradient(90deg,#14a08b 0 50%,transparent 50%);box-shadow:inset 0 0 0 1.5px #14a08b"></i>In progress, filled as far as it is done</span><span><i style="box-shadow:inset 0 0 0 1.5px #14a08b"></i>Still to do</span><span><i style="outline:1.5px dashed #14a08b;outline-offset:-1.5px"></i>Waiting</span></div>
     ${showSettings ? `<div id="fsettings" class="fsettings">${settingsPanel()}</div>` : ''}`;
 }
 /** How much of an item is done, 0-100, when that can be counted. */
@@ -395,7 +386,7 @@ function drawTimeline() {
   const epics = v.work(null).filter((e) => e.level === 'epic' || e.level === 'saga');
   const ppd = tlLevel === 'task' ? 4 : tlLevel === 'feature' ? 2.5 : 1.25;
   let s0 = '9999', e0 = '0000';
-  for (const e of epics) { const r = span(e); if (r) { s0 = minDate(s0, r.s); e0 = maxDate(e0, r.e); } }
+  for (const e of epics) { const r = tlLevel === 'epic' ? bar(e) : span(e, tlLevel === 'task'); if (r) { s0 = minDate(s0, r.s); e0 = maxDate(e0, r.e); } }
   for (const l of tracker.lines ?? []) { s0 = minDate(s0, l.date); e0 = maxDate(e0, l.date); }
   if (s0 === '9999') { el.innerHTML = '<p class="empty" style="padding:20px">Nothing to show yet.</p>'; return; }
   s0 = minDate(s0, today()); e0 = maxDate(e0, today());
@@ -409,7 +400,9 @@ function drawTimeline() {
   const put = (i: Item, b: Bar, yy: number, h: number, label: boolean) => {
     const x = X(b.s), w = Math.max(X(b.e) - x, 6), pc = pctOf(i);
     const p = pc ?? Math.max(0, Math.min(100, Math.round((X(today()) - x) / w * 100)));
-    const tip = `${i.title}${pc !== null && pc < 100 ? ` · ${pc}% done` : ''}`;
+    const d = v.dates(i)!, from = d.startFrom === d.endFrom ? d.startFrom : `${d.startFrom} start, ${d.endFrom} end`;
+    const late = v.runsPastPlannedEnd(i) ? `\nForecast until ${fmt(v.forecast(i)!.end)}, past its planned end` : '';
+    const tip = `${i.title}${pc !== null && pc < 100 ? ` · ${pc}% done` : ''}\n${fmt(d.start)} – ${fmt(d.end)} (${from})${late}`;
     out.push(`<button class="bar ${b.k}${i.status === 'todo' && !v.isReady(i) ? ' waits' : ''}${pc !== null && b.k !== 'done' ? ' prog' : ''}" style="left:${x}px;top:${yy}px;width:${w}px;height:${h}px;--p:${p}%;--c:${colorOf(i)}" data-open="${esc(i.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"></button>`);
     if (label) {
       const pcs = pc !== null && pc > 0 && pc < 100 ? `<span class="bpc">${pc}%</span>` : '';
@@ -418,21 +411,21 @@ function drawTimeline() {
     }
   };
   for (const ep of epics) {
-    const sp = span(ep);
+    const sp = tlLevel === 'epic' ? bar(ep) : span(ep, tlLevel === 'task');
     if (!sp) continue;
-    if (tlLevel === 'epic') { put(ep, { ...sp, k: (bar(ep) ?? sp).k }, y, 20, true); y += 30; continue; }
+    if (tlLevel === 'epic') { put(ep, sp, y, 20, true); y += 30; continue; }
     const top = y; y += 30;
     if (focusY === null && sp.e >= today()) focusY = top;
     for (const c of v.work(ep.id)) {
-      const cs = span(c);
+      const cs = bar(c);
       if (!cs) continue;
-      if (tlLevel === 'feature') { put(c, { ...cs, k: (bar(c) ?? cs).k }, y, 14, true); y += 22; continue; }
-      put(c, { ...cs, k: (bar(c) ?? cs).k }, y, 12, true); y += 20;
+      if (tlLevel === 'feature') { put(c, cs, y, 14, true); y += 22; continue; }
+      put(c, cs, y, 12, true); y += 20;
       for (const t of v.work(c.id)) { const tb = bar(t); if (tb) { put(t, tb, y, 9, true); y += 15; } }
       y += 4;
     }
     // The box holds the epic's own dates and everything drawn in it, also work from before its start.
-    const ob = own(ep) ?? sp, bx = X(minDate(ob.s, sp.s)), bw = Math.max(X(maxDate(ob.e, sp.e)) - bx, 40);
+    const bx = X(sp.s), bw = Math.max(X(sp.e) - bx, 40);
     out.unshift(`<div class="ebox" style="left:${bx - 6}px;top:${top}px;width:${bw + 12}px;height:${y - top + 4}px;--c:${colorOf(ep)}"></div>`);
     const epc = pctOf(ep);
     out.push(`<button class="elab" style="left:${bx}px;top:${top + 6}px;--c:${colorOf(ep)}" data-open="${esc(ep.id)}">${nameHtml(ep)}${epc !== null && epc > 0 && epc < 100 ? `<span class="bpc">${epc}%</span>` : ''}${v.runsPastPlannedEnd(ep) ? '<span class="w" title="Runs past planned end"></span>' : ''}</button>`);
