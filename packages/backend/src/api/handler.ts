@@ -1,5 +1,5 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
-import { FRAMEWORK, type Harness, type HarnessKeyRecord, type HarnessRecord, type Level, type TrackerSettings, type WeekCapacity } from '@tracker/core';
+import { FRAMEWORK, HARNESS_APPS, appOf, claudeProjectId, type Harness, type HarnessApp, type HarnessKeyRecord, type HarnessRecord, type Level, type TrackerSettings, type WeekCapacity } from '@tracker/core';
 import { randomBytes } from 'node:crypto';
 import { newKey } from '../keys.ts';
 import { DynamoStore } from '../store/dynamo.ts';
@@ -33,8 +33,10 @@ import { S3Backups, checkName, restoreTracker, rowsOf, type Backups } from '../b
  *   DELETE /api/items/{id}/comments/{commentId}
  *   PUT    /api/settings                         tracker settings
  *   PUT    /api/weeks/{yyyy-mm-dd}               { sessions, note }
- *   POST   /api/harnesses                        { name, launch, preset?, context?, destination?, id? } -> the harness
- *   PUT    /api/harnesses/{id}                   { name?, launch?, context?, destination? }
+ *   PUT    /api/items/{id}/place                 { parentId, beforeId, expectedVersion? } -> moved: before that sibling, or last
+ *   POST   /api/items/{id}/chat                  { url, harness?, sessionType? } -> the chat's link on its newest session, or a new one
+ *   POST   /api/harnesses                        { preset: claude | codex, project?, context?, destination? } -> the harness
+ *   PUT    /api/harnesses/{id}                   { name?, project?, context?, destination? }
  *   DELETE /api/harnesses/{id}                   the harness and its keys
  *   POST   /api/harnesses/{id}/keys              { user? } -> a new key for that person, shown once; their old key stops
  *   POST   /api/harnesses/{id}/keys/{keyId}/revoke
@@ -48,24 +50,28 @@ import { S3Backups, checkName, restoreTracker, rowsOf, type Backups } from '../b
 type Res = APIGatewayProxyStructuredResultV2;
 const json = (statusCode: number, body: unknown): Res => ({ statusCode, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 /** The harness fields a person may set. */
 function harnessFields(body: Record<string, unknown>): Partial<Harness> {
   const out: Partial<Harness> = {};
   const str = (k: string) => (typeof body[k] === 'string' ? (body[k] as string).trim() : undefined);
   if (str('name') !== undefined) out.name = str('name');
-  for (const k of ['context', 'destination', 'preset'] as const) if (k in body) out[k] = str(k) || undefined;
-  if (body.launch !== undefined) {
-    const l = body.launch as Harness['launch'];
-    if (!l || (l.kind !== 'url' && l.kind !== 'command') || typeof l.template !== 'string' || !l.template.includes('{prompt}')) {
-      throw new UserError('Start needs a link or a command with {prompt} in it.');
-    }
-    if (l.kind === 'url' && (!/^[a-z][a-z0-9+.-]*:\/\//i.test(l.template) || /^(javascript|data|vbscript|file):/i.test(l.template))) throw new UserError('A start link must begin with https:// or an app link like claude://.');
-    out.launch = { kind: l.kind, template: l.template.trim() };
-  }
+  for (const k of ['context', 'destination'] as const) if (k in body) out[k] = str(k) || undefined;
   return out;
 }
+/** The project a harness opens: a Claude project's id (a link is fine too), or a folder for Codex. */
+function projectField(app: HarnessApp | undefined, raw: unknown): string | undefined {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return undefined;
+  if (app === 'claude') {
+    const id = claudeProjectId(s);
+    if (!id) throw new UserError('Paste the link of the Claude project, like https://claude.ai/project/….');
+    return id;
+  }
+  if (!/^(\/|[A-Za-z]:[\\/])/.test(s)) throw new UserError('Give the full path of the folder, like /Users/you/project.');
+  return s;
+}
+
 
 let defaultStore: Store | undefined;
 let defaultPeople: People | undefined;
@@ -105,6 +111,10 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           return json(201, await svc.createItem((body.parentId as string | null) ?? null, body.level as Level, body.fields as ItemPatch & { title: string }));
         case 'PATCH /items/:id':
           return json(200, await svc.updateItem(parts[1], body.fields as ItemPatch, body.expectedVersion as number | undefined));
+        case 'PUT /items/:id/place':
+          return json(200, await svc.placeItem(parts[1], (body.parentId as string | null) ?? null, (body.beforeId as string | null) ?? null, body.expectedVersion as number | undefined));
+        case 'POST /items/:id/chat':
+          return json(200, await svc.attachChat(parts[1], String(body.url ?? ''), body.harness as string | undefined, body.sessionType as string | undefined));
         case 'DELETE /items/:id':
           return json(200, await svc.deleteItem(parts[1], body.expectedVersion as number | undefined));
         case 'GET /deleted':
@@ -137,26 +147,19 @@ export function createHandler(getStore: () => Store, trackerId = process.env.TRA
           return json(200, week);
         }
         case 'POST /harnesses': {
-          const h = harnessFields(body);
-          if (!h.name || !h.launch) throw new UserError('A harness needs a name and a way to start it.');
-          const taken = new Set((await store.listHarnesses(trackerId)).map((x) => x.id));
-          let id = body.id as string | undefined;
-          if (id !== undefined) {
-            if (!/^[a-z0-9-]+$/.test(id)) throw new UserError('A harness id is kebab-case.');
-            if (taken.has(id)) throw new UserError(`Harness ${id} already exists.`);
-          } else {
-            const base = slug(h.name) || 'harness';
-            id = base;
-            for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
-          }
-          const rec: HarnessRecord = { ...h, id, name: h.name, launch: h.launch, trackerId, createdAt: new Date().toISOString().slice(0, 10) };
+          const app = HARNESS_APPS.find((a) => a.id === body.preset);
+          if (!app) throw new UserError('Pick Claude or Codex.');
+          const all = await store.listHarnesses(trackerId);
+          if (all.some((x) => appOf(x) === app.id)) throw new UserError(`${app.name} is already there. Add a key to it instead.`);
+          if (all.some((x) => x.id === app.id)) throw new UserError(`There is an older harness with the id ${app.id}. Delete it first.`);
+          const rec: HarnessRecord = { ...harnessFields(body), id: app.id, name: app.name, preset: app.id, project: projectField(app.id, body.project), trackerId, createdAt: new Date().toISOString().slice(0, 10) };
           await store.putHarness(rec);
           return json(201, { ...harnessOnly(rec), keys: [] });
         }
         case 'PUT /harnesses/:id': {
           const cur = (await store.listHarnesses(trackerId)).find((x) => x.id === parts[1]);
           if (!cur) throw new NotFound(`No harness ${parts[1]}.`);
-          const next: HarnessRecord = { ...harnessOnly(cur), ...harnessFields(body) };
+          const next: HarnessRecord = { ...harnessOnly(cur), ...harnessFields(body), ...('project' in body ? { project: projectField(appOf(cur), body.project) } : {}) };
           if (!next.name) throw new UserError('A harness needs a name.');
           for (const k of ['context', 'destination', 'preset'] as const) if (!next[k]) delete next[k];
           await store.putHarness(next);

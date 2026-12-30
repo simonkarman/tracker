@@ -1,5 +1,5 @@
 /**
- * Creates the KMR tracker's settings and its three harnesses, and prints each new key once.
+ * Creates the KMR tracker's settings and its two harnesses, and prints each new key once.
  * Safe to run again: existing settings are kept and existing harnesses are skipped
  * (pass --rotate <harnessId> to give one a new key).
  *
@@ -30,11 +30,9 @@ const settings: TrackerSettings = {
 };
 
 const harnesses: Omit<HarnessRecord, 'createdAt'>[] = [
-  { trackerId: TRACKER_ID, id: 'claude', name: 'Claude', launch: { kind: 'url', template: 'https://claude.ai/new?q={prompt}' },
+  { trackerId: TRACKER_ID, id: 'claude', name: 'Claude', preset: 'claude', project: '01a14357-15c7-7683-89db-de8b95ee0f7b',
     destination: 'Claude project "KMR - Kimora Cube Design"', context: 'KMR docs are Claude Docs in this project. Read and edit them with the Claude Docs tools.' },
-  { trackerId: TRACKER_ID, id: 'claude-code', name: 'Claude Code', launch: { kind: 'command', template: 'claude "{prompt}"' },
-    context: 'Cards live in kindred-paths. Create, update and render them with its MCP server.' },
-  { trackerId: TRACKER_ID, id: 'codex', name: 'Codex', launch: { kind: 'command', template: 'codex "{prompt}"' },
+  { trackerId: TRACKER_ID, id: 'codex', name: 'Codex', preset: 'codex',
     destination: 'Folder: KMR - Kimora Cube Design - Magic_ The Gathering/art/', context: 'Save results in the art folder and link them in the outcome.' },
 ];
 

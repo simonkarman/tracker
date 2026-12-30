@@ -36,8 +36,8 @@ function landing(onSignIn: () => void) {
     <section class="landing">
       <div class="pitch">
         <h2>Plan the work. Pick up where the last session stopped.</h2>
-        <p>Epics, features and tasks, each task one AI session. The tracker shows what is ready,
-          forecasts when things land, and gives Claude, Claude Code and Codex the context to start.</p>
+        <p>Epics, features and tasks, each with its own AI chats. The tracker shows what is ready,
+          forecasts when things land, and gives Claude and Codex the context to start.</p>
         <button class="go primary big" id="login">Sign in</button>
       </div>
       <div class="sample" aria-hidden="true">

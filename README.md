@@ -1,7 +1,7 @@
 # tracker
 
-A work tracker that AI harnesses (Claude, Claude Code, Codex) can read and update through MCP.
-Work is a tree of epics, features, tasks and subtasks; a task is one AI session. The tracker works
+A work tracker that AI harnesses (Claude and Codex) can read and update through MCP.
+Work is a tree of epics, features, tasks and subtasks, and every item can have AI sessions. The tracker works
 out what is ready, forecasts dates from session estimates, and gives every session a brief with all
 the context it needs.
 
@@ -120,16 +120,15 @@ The MCP URL is `https://tracker.aws.karman.dev/mcp`. Every harness sends `Author
 
 - **Claude** (app, desktop, mobile): Settings > Connectors > Add custom connector, with the URL above and
   a request header `Authorization: Bearer trk_…` (static headers are in beta).
-- **Claude Code:**
-  ```sh
-  claude mcp add --transport http tracker https://tracker.aws.karman.dev/mcp --header "Authorization: Bearer $TRACKER_CLAUDE_CODE_KEY"
-  ```
 - **Codex** (`~/.codex/config.toml`):
   ```toml
   [mcp_servers.tracker]
   url = "https://tracker.aws.karman.dev/mcp"
   bearer_token_env_var = "TRACKER_CODEX_KEY"
   ```
+
+Start and Continue chat open the app itself (`packages/core/src/links.ts`): Claude Desktop or the Claude app, and
+the Codex app or ChatGPT on a phone. Set the Claude project or Codex folder to open in **Settings > Access**.
 
 Quick check:
 ```sh

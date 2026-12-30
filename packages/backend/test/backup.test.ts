@@ -20,7 +20,7 @@ test('web api: back up, restore from a backup or a file, and delete for good', a
   const { createHandler } = await import('../src/api/handler.ts');
   const store = new MemoryStore();
   await store.putSettings({ id: 'kmr', name: 'KMR', owner: 'simon', description: '', sessionTypes: [], defaultCapacity: {} });
-  await store.putHarness({ trackerId: 'kmr', id: 'claude', name: 'Claude', createdAt: '2026-12-01', launch: { kind: 'url', template: 'https://claude.ai/new?q={prompt}' } });
+  await store.putHarness({ trackerId: 'kmr', id: 'claude', name: 'Claude', createdAt: '2026-12-01', });
   const backups = new MemoryBackups(store, 'kmr');
   const api = createHandler(() => store, 'kmr', undefined, () => backups);
   const call = async (method: string, path: string, body?: unknown) => {

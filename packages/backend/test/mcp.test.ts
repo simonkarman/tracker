@@ -16,7 +16,7 @@ async function setup() {
     sessionTypes: [{ id: 'car', name: 'Car', minutes: 25, style: 'One question at a time.' }, { id: 'desk', name: 'Desk', minutes: 120, style: 'Lists are fine.' }],
     defaultCapacity: { car: 6, desk: 2 },
   });
-  await store.putHarness({ trackerId: 'kmr', id: 'claude', name: 'Claude', createdAt: '2026-11-28', launch: { kind: 'url', template: '{prompt}' }, context: 'Use Claude Docs.' });
+  await store.putHarness({ trackerId: 'kmr', id: 'claude', name: 'Claude', createdAt: '2026-11-28', context: 'Use Claude Docs.' });
   await store.putKey({ trackerId: 'kmr', harnessId: 'claude', id: 'k-1', user: 'simon@example.com', keyHash: hashKey(KEY), keyHint: '-key', createdAt: '2026-11-28' });
   return store;
 }
@@ -115,7 +115,7 @@ test('web API: tracker, items and harness keys', async () => {
   assert.equal(JSON.parse(patched.body!).version, 2);
   const conflict = await h(event('PATCH', `/api/items/${id}`, { fields: { description: 'x' }, expectedVersion: 1 }));
   assert.equal(conflict.statusCode, 409);
-  await h(event('POST', '/api/harnesses', { id: 'codex', name: 'Codex', launch: { kind: 'command', template: 'codex "{prompt}"' } }));
+  await h(event('POST', '/api/harnesses', { preset: 'codex' }));
   const k = JSON.parse((await h(event('POST', '/api/harnesses/codex/keys', {}))).body!);
   assert.match(k.key, /^trk_/);
   const t = JSON.parse((await h(event('GET', '/api/tracker'))).body!);
@@ -211,11 +211,12 @@ test('web api: harnesses are apps with a key per person', async () => {
   const store = await setup();
   const api = apiHandler(() => store, 'kmr');
   const call2 = async (m: string, path: string, b?: unknown) => { const r = await api(event(m, `/api${path}`, b, undefined)); return { status: r.statusCode, body: JSON.parse(r.body!) }; };
-  const launch = { kind: 'command', template: 'codex "{prompt}"' };
-  const h = await call2('POST', '/harnesses', { name: 'Codex', launch, preset: 'codex' });
+  const h = await call2('POST', '/harnesses', { preset: 'codex', project: '/Users/simon/kmr' });
   assert.equal(h.body.id, 'codex');
-  assert.equal((await call2('POST', '/harnesses', { name: 'Codex', launch: { kind: 'url', template: 'javascript://x{prompt}' } })).status, 400);
-  assert.equal((await call2('POST', '/harnesses', { name: 'Codex', launch })).body.id, 'codex-2');
+  assert.equal((await call2('POST', '/harnesses', { preset: 'codex' })).status, 400);
+  assert.equal((await call2('POST', '/harnesses', { preset: 'claude-code' })).status, 400);
+  assert.equal((await call2('PUT', '/harnesses/claude', { project: 'KMR' })).status, 400);
+  assert.equal((await call2('PUT', '/harnesses/claude', { project: 'https://claude.ai/project/01a14357-15c7-7683-89db-de8b95ee0f7b' })).body.project, '01a14357-15c7-7683-89db-de8b95ee0f7b');
   const k1 = await call2('POST', '/harnesses/codex/keys', { user: 'Lisa@Example.com' });
   assert.match(k1.body.key, /^trk_/);
   assert.equal(k1.body.harnessKey.user, 'lisa@example.com');
@@ -243,7 +244,7 @@ test('older harnesses with one key each are merged into one harness per app', as
   const store = await setup();
   const legacy = (id: string, name: string, owner: string | undefined, key: string) => ({
     trackerId: 'kmr', id, name, preset: name === 'Claude' ? 'claude' : undefined, keyHash: hashKey(key), keyHint: key.slice(-4),
-    createdAt: '2026-11-30', launch: { kind: 'url' as const, template: 'https://claude.ai/new?q={prompt}' }, ...(owner ? { owner } : {}),
+    createdAt: '2026-11-30', ...(owner ? { owner } : {}),
   });
   store.harnesses.clear();
   store.keys.clear();
@@ -261,7 +262,7 @@ test('older harnesses with one key each are merged into one harness per app', as
   assert.equal(r.statusCode, 200);
 });
 
-test('planning chats and defaults for new items', async () => {
+test('sessions on every level and defaults for new items', async () => {
   const store = await setup();
   const h = mcpHandler(() => store);
   const epic = JSON.parse((await call(h, 'create_item', { parentId: null, level: 'epic', fields: { title: 'Art' } })).text);
@@ -273,13 +274,93 @@ test('planning chats and defaults for new items', async () => {
   await call(h, 'update_item', { id: task.created, fields: { harness: 'claude' } });
   await call(h, 'update_item', { id: task.created, fields: { harness: null } });
   assert.equal((await get(task.created)).harness, undefined);
-  assert.equal((await get(feat.created)).moreToCome, true);
+  assert.equal((await get(feat.created)).moreToCome, undefined);
   assert.equal((await get(task.created)).moreToCome, undefined);
   assert.match((await get(epic.created)).color, /^#[0-9a-f]{6}$/);
   const brief = (await call(h, 'start_session', { itemId: feat.created, sessionType: 'desk' })).text;
-  assert.match(brief, /planning chat/);
+  assert.match(brief, /plan or do/);
   assert.match(brief, /Board \(t-/);
   const f = await get(feat.created);
-  assert.equal(f.status, 'todo');
-  assert.equal(f.sessions[0].kind, 'plan');
+  assert.equal(f.status, 'in_progress');
+  const sub = JSON.parse((await call(h, 'create_item', { parentId: task.created, level: 'subtask', fields: { title: 'Sketch' } })).text);
+  assert.match((await call(h, 'start_session', { itemId: sub.created })).text, /Your subtask: Sketch/);
+  assert.equal((await get(sub.created)).status, 'in_progress');
+});
+
+test('a chat link can be added to any item, and the AI that starts next joins it', async () => {
+  const store = await setup();
+  const svc = new TrackerService(store, 'kmr', 'simon@example.com');
+  const epic = await svc.createItem(null, 'epic', { title: 'Art' });
+  const url = 'https://claude.ai/chat/7c5a1393-e677-3ae4-8ffe-9b53d9f4a5dd';
+  const api = apiHandler(() => store, 'kmr');
+  const post = (body: unknown) => api(event('POST', `/api/items/${epic.id}/chat`, body, undefined));
+  assert.equal((await post({ url: 'javascript:alert(1)' })).statusCode, 400);
+  const a = JSON.parse((await post({ url })).body!);
+  assert.equal(a.sessions.length, 1);
+  assert.equal(a.sessions[0].harness, 'claude');
+  assert.equal(a.status, 'todo');
+  assert.equal(JSON.parse((await post({ url })).body!).sessions.length, 1);
+  const h = mcpHandler(() => store);
+  assert.match((await call(h, 'start_session', { itemId: epic.id })).text, new RegExp(`session ${epic.id}~1`));
+  const joined = JSON.parse((await call(h, 'get_item', { id: epic.id })).text);
+  assert.equal(joined.sessions.length, 1);
+  assert.equal(joined.sessions[0].url, url);
+  assert.equal(joined.status, 'in_progress');
+  // A next chat is a new session; its link, pasted afterwards, goes on that session.
+  await call(h, 'start_session', { itemId: epic.id });
+  const b = JSON.parse((await post({ url: 'https://claude.ai/chat/00000000-0000-4000-8000-000000000000' })).body!);
+  assert.equal(b.sessions.length, 2);
+  assert.match(b.sessions[1].url, /00000000/);
+});
+
+test('moving an item changes the levels under it, and placing keeps the order', async () => {
+  const store = await setup();
+  const svc = new TrackerService(store, 'kmr', 'simon@example.com');
+  const e = await svc.createItem(null, 'epic', { title: 'Art' });
+  const [a, b, c] = [await svc.createItem(e.id, 'feature', { title: 'A' }), await svc.createItem(e.id, 'feature', { title: 'B' }), await svc.createItem(e.id, 'feature', { title: 'C' })];
+  const t = await svc.createItem(b.id, 'task', { title: 'T' });
+  const order = async () => (await svc.view()).children(e.id).map((i) => i.title).join('');
+  await svc.placeItem(c.id, e.id, a.id);
+  assert.equal(await order(), 'CAB');
+  await svc.placeItem(c.id, e.id, b.id);
+  assert.equal(await order(), 'ACB');
+  await svc.placeItem(a.id, e.id, null);
+  assert.equal(await order(), 'CBA');
+  for (let i = 0; i < 60; i++) await svc.placeItem(i % 2 ? a.id : c.id, e.id, b.id); // runs out of room between two, and renumbers
+  assert.equal(await order(), 'CAB');
+
+  await svc.placeItem(b.id, a.id, null);
+  let v = await svc.view();
+  assert.equal(v.get(b.id)!.level, 'task');
+  assert.equal(v.get(t.id)!.level, 'subtask');
+  await assert.rejects(svc.placeItem(a.id, t.id, null), /inside itself/);
+  await assert.rejects(svc.placeItem(a.id, c.id, null), /deeper than a subtask/);
+  await svc.placeItem(b.id, null, null);
+  v = await svc.view();
+  assert.equal(v.get(b.id)!.level, 'epic');
+  assert.equal(v.get(t.id)!.level, 'feature');
+  assert.ok(v.get(b.id)!.planned.start && v.get(b.id)!.color);
+
+  // c waits on t, so c can't move under t's epic when that epic waits on c.
+  await svc.addDependency(b.id, a.id);
+  await svc.addDependency(a.id, c.id);
+  await svc.addDependency(c.id, e.id).catch(() => undefined);
+  const x = await svc.createItem(null, 'epic', { title: 'X' });
+  const y = await svc.createItem(null, 'epic', { title: 'Y' });
+  const yf = await svc.createItem(y.id, 'feature', { title: 'YF' });
+  await svc.addDependency(x.id, yf.id);
+  await assert.rejects(svc.placeItem(y.id, x.id, null), /loop/);
+});
+
+test('a restored item follows a parent that changed level', async () => {
+  const store = await setup();
+  const svc = new TrackerService(store, 'kmr', 'simon@example.com');
+  const e = await svc.createItem(null, 'epic', { title: 'E' });
+  const f = await svc.createItem(e.id, 'feature', { title: 'F' });
+  const g = await svc.createItem(e.id, 'feature', { title: 'G' });
+  const t = await svc.createItem(g.id, 'task', { title: 'T' });
+  const { deletionId } = await svc.deleteItem(t.id);
+  await svc.placeItem(g.id, f.id, null);
+  await svc.restoreDeleted(deletionId);
+  assert.equal((await svc.view()).get(t.id)!.level, 'subtask');
 });

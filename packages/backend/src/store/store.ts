@@ -16,6 +16,8 @@ export interface Store {
   putSettings(settings: TrackerSettings): Promise<void>;
   /** Writes an item. expectedVersion undefined means "must not exist yet". */
   putItem(trackerId: string, item: Item, expectedVersion: number | undefined): Promise<void>;
+  /** Writes up to 100 existing items, all or nothing. Each must still be at the version before its own. */
+  putItems(trackerId: string, items: Item[]): Promise<void>;
   /** Deletes an item. expectedVersion undefined means "whatever version it is at". */
   deleteItem(trackerId: string, itemId: string, expectedVersion: number | undefined): Promise<void>;
   /** Keeps a copy of deleted items for 48 hours. Written before the items themselves are deleted. */
@@ -52,7 +54,8 @@ export const legacyKey = (h: LegacyHarnessRecord): HarnessKeyRecord => ({
 });
 /** A harness without its key fields. */
 export const harnessOnly = (h: HarnessRecord | LegacyHarnessRecord): HarnessRecord => {
-  const { keyHash: _h, keyHint: _k, owner: _o, lastSeen: _l, revokedAt: _r, ...rest } = h as LegacyHarnessRecord;
+  // `launch` held a start link or command until the app's own links took over (links.ts in core).
+  const { keyHash: _h, keyHint: _k, owner: _o, lastSeen: _l, revokedAt: _r, launch: _s, ...rest } = h as LegacyHarnessRecord & { launch?: unknown };
   return rest;
 };
 /** Harnesses with their keys, as the web app and the brief see them: no hashes. */

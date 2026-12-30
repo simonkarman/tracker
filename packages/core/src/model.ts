@@ -54,7 +54,8 @@ export interface Session {
   user?: string;             // email of the person whose key the harness used
   type: SessionTypeId;
   url?: string;              // link to the AI chat
-  kind?: 'plan';             // a planning chat on a saga, epic or feature; absent: working on the item
+  kind?: 'plan';             // older sessions only: a planning chat on a saga, epic or feature
+  attached?: true;           // the owner pasted the chat's link; no AI has called start_session for it yet
   startedAt: IsoDateTime;
   endedAt?: IsoDateTime;
 }
@@ -131,21 +132,15 @@ export interface WeekCapacity {
   note?: string;
 }
 
-/** How Start opens a session: a link (Claude app) or a command to paste (Claude Code, Codex). */
-export interface Launch {
-  kind: 'url' | 'command';
-  template: string;          // '{prompt}' is replaced by a short start prompt
-}
-
 /** A harness is an AI app, such as Claude or Codex. Items name the harness their work happens in. */
 export interface Harness {
   id: HarnessId;
   name: string;
   createdAt: IsoDate;
-  launch: Launch;
   context?: string;          // default instructions for every session in this harness
-  destination?: string;      // where new sessions open by default: a Claude project, a folder, a repo
-  preset?: string;           // which ready-made harness it started from: claude, claude-code, codex; absent: custom
+  destination?: string;      // where new sessions open by default, in words
+  project?: string;          // Claude: the id of the project to open; Codex: the absolute path of the folder
+  preset?: string;           // which app it is: claude or codex (see appOf in links.ts); older ones may differ
   keys: HarnessKey[];        // at most one active key per person
 }
 
@@ -185,7 +180,7 @@ export interface Framework {
 /**
  * MCP tools, in two groups. Guide tools teach; data tools read and change the tracker.
  *   Guides:   list_guides(), read_guide(id)
- *   Sessions: start_session(itemId, sessionType) -> brief + sessionId (marks the item in progress)
+ *   Sessions: start_session(itemId, sessionType) -> brief + sessionId (any level; marks the item in progress)
  *             link_session(sessionId, url)  -- link back to the chat
  *             end_session(sessionId)
  *   Items:    get_item(id), find_items(query), list_ready(sessionType?)

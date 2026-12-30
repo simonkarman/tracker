@@ -1,6 +1,6 @@
 import {
-  FRAMEWORK, NEXT_LEVEL, TrackerView, isPlanLevel, addDays, buildBrief, maxDate, minDate, todayIso, toDate,
-  type DeletedEntry, type Harness, type Item, type Level, type Sessions, type Tracker,
+  FRAMEWORK, HARNESS_APPS, NEXT_LEVEL, TrackerView, addDays, appOf, buildBrief, chatLink, latestChat, levelsAfterMove, maxDate, minDate, startLinks, todayIso, toDate,
+  type DeletedEntry, type Device, type Harness, type Item, type Level, type Sessions, type Tracker,
 } from '@tracker/core';
 import { marked } from 'marked';
 import { Api, ApiError } from './api.ts';
@@ -36,6 +36,11 @@ let flashId: string | null = null; // a board row to scroll to and highlight onc
 let boardQuery = '';
 const open = new Set<string>();
 const today = () => todayIso();
+/** Which kind of device this is; an iPad says it is a Mac, but a Mac has no touch screen. */
+const DEVICE: Device = /Android/i.test(navigator.userAgent) ? 'android'
+  : /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(navigator.platform) && navigator.maxTouchPoints > 1) ? 'ios' : 'desktop';
+/** An app link opens in place; a web address in its own tab. */
+const linkAttrs = (href: string) => `href="${esc(href)}"${/^https?:/i.test(href) ? ' target="_blank" rel="noopener"' : ''}`;
 
 const $ = (id: string) => document.getElementById(id)!;
 const esc = (x: unknown) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -121,7 +126,9 @@ const firstName = (email: string) => cap(email.split('@')[0].split(/[._+-]/)[0] 
 const nameOf = (email: string) => tracker.nicknames?.[email.toLowerCase()] ?? firstName(email);
 /** The level of an item as an icon, with its name for screen readers and on hover. */
 const lvIcon = (level: Item['level']) => `<span class="lv" title="${cap(level)}" aria-label="${cap(level)}">${IC[`lv_${level}`]}</span>`;
-const hName = (id?: string) => tracker.harnesses.find((x) => x.id === id)?.name ?? id ?? '';
+const hName = (id?: string) => tracker.harnesses.find((x) => x.id === id)?.name ?? ({ claude: 'Claude', 'claude-code': 'Claude Code', codex: 'Codex' } as Record<string, string>)[id ?? ''] ?? id ?? '';
+/** The harnesses that can start a chat. Older ones, such as Claude Code, only keep their name on old sessions. */
+const startable = () => tracker.harnesses.filter((h) => appOf(h));
 /** Who made a change, in words. Authors are 'simon' (older records), an email (the web app),
  *  '<harness>:<email>' (a harness with that person's key) or a harness id (a shared key). */
 function authorName(a: string): string {
@@ -166,11 +173,16 @@ function header() {
 /** Where an item sits, as a short path: "Story › Aldous graves". */
 const pathOf = (i: Item) => v.ancestors(i).reverse().map((a) => esc(a.title)).join('<span class="psep">›</span>');
 function rrow(i: Item) {
-  const plan = isPlanLevel(i.level);
   return `<li class="rr" style="--c:${colorOf(i)}"><button class="rmain" data-open="${esc(i.id)}">${stIcon(i)}
       <span class="rtext"><span class="t">${i.level !== 'task' ? lvIcon(i.level) : ''}${esc(i.title)}</span><span class="path">${pathOf(i)}</span></span>
       <span class="est">${estMini(v.estimateOf(i))}</span></button>
-    <button class="go" data-start="${esc(i.id)}" aria-label="${plan ? 'Plan' : 'Start a session on'} ${esc(i.title)}">${IC.play}${plan ? 'Plan' : i.status === 'in_progress' ? 'Resume' : 'Start'}</button></li>`;
+    ${chatButton(i, 'go')}</li>`;
+}
+/** The main button of an item: continue its newest chat, or start one. */
+function chatButton(i: Item, cls: string) {
+  const chat = latestChat(i.sessions), link = chat && chatLink(chat.url!, DEVICE);
+  return link ? `<a class="${cls}" ${linkAttrs(link.href)} aria-label="Continue the chat on ${esc(i.title)}">${IC.play}${cls === 'go' ? 'Continue' : 'Continue chat'}</a>`
+    : `<button class="${cls}" data-start="${esc(i.id)}" aria-label="Start a chat on ${esc(i.title)}">${IC.play}${cls === 'go' ? 'Start' : 'Start chat'}</button>`;
 }
 function vReady() {
   if (!tracker.items.length) return `<p class="empty">The tracker is empty. Add an epic on the Board, or ask a harness to create items.</p>`;
@@ -185,11 +197,11 @@ function vReady() {
 }
 
 /* ---------- board ---------- */
-const hasKids = (i: Item) => v.children(i.id).length > 0 || !!i.moreToCome;
+const hasKids = (i: Item) => v.children(i.id).length > 0;
 /** The placeholder child of an item that expects more children later. */
 function moreRow(p: Item, d: number) {
   const nx = NEXT_LEVEL[p.level] ?? 'item';
-  return `<div class="tr more ${esc(nx)}" style="--d:${d}" role="treeitem" aria-level="${d + 1}">
+  return `<div class="tr more ${esc(nx)}" data-moreof="${esc(p.id)}" style="--d:${d}" role="treeitem" aria-level="${d + 1}">
     <span class="chev none" aria-hidden="true">${IC.chev}</span><span class="st more">${IC.more}</span>
     <span class="tn">More ${esc(nx)}s to come</span>
     <button class="add" data-nomore="${esc(p.id)}" aria-label="Nothing more to come in ${esc(p.title)}" title="Nothing more to come">${IC.x}</button>
@@ -228,7 +240,7 @@ function treeRows(pid: string | null, d: number, out: string[], rel: { dep: Set<
   for (const c of v.children(pid)) {
     if (hideDone && c.status === 'done' && c.id !== flashId) continue;
     out.push(trow(c, d, rel));
-    if (open.has(c.id)) { treeRows(c.id, d + 1, out, rel); if (c.moreToCome && c.status !== 'done') out.push(moreRow(c, d + 1)); }
+    if (open.has(c.id) && hasKids(c)) { treeRows(c.id, d + 1, out, rel); if (c.moreToCome && c.status !== 'done') out.push(moreRow(c, d + 1)); }
   }
 }
 /** Search results: matching items with their parents (greyed) so you see where each one sits. */
@@ -451,7 +463,7 @@ function vAccess() {
         <span class="sub"><code>••${esc(k.keyHint)}</code> · ${k.revokedAt ? 'revoked' : k.lastSeen ? `used ${esc(seen(k.lastSeen))}` : 'never used'}</span></span>
       ${k.revokedAt ? `<button class="btn sm" data-rmkey="${esc(h.id)}/${esc(k.id)}">Remove</button>` : `<button class="btn sm" data-kinfo="${esc(h.id)}/${esc(k.id)}">${IC.info}Connect</button>`}</li>`;
   const harness = (h: Harness) => `<li class="hcard">
-      <div class="hc-top"><b>${esc(h.name)}</b><span class="sub hc-how">${IC[h.launch.kind === 'url' ? 'ext' : 'code']}${h.launch.kind === 'url' ? 'Opens a link' : 'Copies a command'}</span><span class="sp"></span><button class="btn sm" data-editharness="${esc(h.id)}">${IC.edit}Edit</button></div>
+      <div class="hc-top"><b>${esc(h.name)}</b><span class="sub hc-how">${appOf(h) ? `${IC.ext}${h.project ? 'Opens your project' : 'Opens the app'}` : 'No longer starts chats'}</span><span class="sp"></span><button class="btn sm" data-editharness="${esc(h.id)}">${IC.edit}Edit</button></div>
       ${h.keys.length ? `<ul class="keys">${[...h.keys].sort((a, b) => Number(!!a.revokedAt) - Number(!!b.revokedAt)).map((k) => keyRow(h, k)).join('')}</ul>` : '<p class="sub" style="margin:8px 0">No keys yet.</p>'}
       <button class="btn sm addkey" data-addkey="${esc(h.id)}">${IC.plus}Key for a person</button>
     </li>`;
@@ -466,7 +478,7 @@ function vAccess() {
       ${people ? `<ul class="people">${people.map(person).join('')}</ul>` : '<p class="empty">Loading…</p>'}
     </section>
     <section>
-      <div class="bar-top"><h2 style="margin:0">Harnesses</h2><span class="sp"></span><button class="pill" data-addharness>${IC.plus}Harness</button></div>
+      <div class="bar-top"><h2 style="margin:0">Harnesses</h2><span class="sp"></span>${missingApps().length ? `<button class="pill" data-addharness>${IC.plus}Harness</button>` : ''}</div>
       <p class="sub lead">A harness is an AI app that works in the tracker. Each person gets their own key for it, so the tracker knows who did what.</p>
       ${tracker.harnesses.length ? `<ul class="hcards">${tracker.harnesses.map(harness).join('')}</ul>` : '<p class="empty">No harness yet. Add one to get a key.</p>'}
     </section></div>`;
@@ -639,8 +651,6 @@ function drawer(id: string) {
   const b = v.blockers(i), anc = v.ancestors(i).reverse(), fr = v.forecast(i), ce = v.childEstimate(i);
   const need = v.dependents(id), st = v.subtasks(id), inh = anc.filter((a) => a.context);
   const li = (x: Item, rm?: string) => `<li>${stIcon(x)}${lvIcon(x.level)}<button class="lb" data-open="${esc(x.id)}">${esc(x.title)}</button><span class="sub">${esc(v.root(x).title)}</span>${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
-  const plan = isPlanLevel(i.level);
-  const canStart = plan || (v.isUnit(i) && i.level !== 'subtask' && i.status !== 'done');
   const opt = (val: string, label: string, cur?: string) => `<option value="${esc(val)}"${(cur ?? '') === val ? ' selected' : ''}>${esc(label)}</option>`;
   const ed = (field: string, shown: string, label: string) => inline === field ? inlineEditor(i, field)
     : `<button class="inl" data-inl="${field}" aria-label="Edit ${esc(label)}">${shown}<span class="pen">${IC.edit}</span></button>`;
@@ -649,20 +659,20 @@ function drawer(id: string) {
   const props: string[] = [prop('Status', `<button class="btn sm stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button>${i.status === 'todo' ? `<span class="sub">${v.isReady(i) ? 'ready' : 'waiting'}</span>` : ''}`)];
   if (i.level === 'task') props.push(prop('Session', `<select class="inlsel" data-fset="sessionType" aria-label="Session type">${opt('', '—', i.sessionType)}${tracker.sessionTypes.map((t) => opt(t.id, t.name, i.sessionType)).join('')}</select>`));
   if (i.level !== 'subtask') {
-    props.push(prop('Harness', `<select class="inlsel" data-fset="harness" aria-label="Harness">${opt('', inherited ? `${hName(inherited.id)} (from ${v.get(inherited.from?.id ?? '')?.title ?? 'above'})` : 'None', i.harness)}${tracker.harnesses.map((h) => opt(h.id, h.name, i.harness)).join('')}</select>`));
+    props.push(prop('Harness', `<select class="inlsel" data-fset="harness" aria-label="Harness">${opt('', inherited ? `${hName(inherited.id)} (from ${v.get(inherited.from?.id ?? '')?.title ?? 'above'})` : 'None', i.harness)}${tracker.harnesses.filter((h) => appOf(h) || h.id === i.harness).map((h) => opt(h.id, h.name, i.harness)).join('')}</select>`));
     props.push(prop('Estimate', ed('estimate', estMini(i.estimate) || `<span class="sub">${v.estimateOf(i) && !i.estimate ? `${estMini(v.estimateOf(i))} by default` : 'None'}</span>`, 'estimate')));
     if (fr && i.status !== 'done') props.push(prop('Forecast', `<span>${dr({ start: fr.start, end: fr.end })}</span>`));
     props.push(prop('Planned', ed('planned', dr(i.planned) || '<span class="sub">Not set</span>', 'planned dates')));
     props.push(prop('Actual', ed('actual', dr(i.actual) || '<span class="sub">Not started</span>', 'actual dates')));
   }
-  if (NEXT_LEVEL[i.level] && (v.children(i.id).length || plan)) props.push(prop('Children', `<select class="inlsel" data-fset="childOrder" aria-label="Order of the children">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select>`));
+  if (NEXT_LEVEL[i.level] && (v.children(i.id).length || i.level !== 'task')) props.push(prop('Children', `<select class="inlsel" data-fset="childOrder" aria-label="Order of the children">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select>`));
   if (NEXT_LEVEL[i.level] && i.status !== 'done') props.push(prop('More to come', `<label class="tog"><input type="checkbox" data-fset="moreToCome"${i.moreToCome ? ' checked' : ''}><span>More ${esc(NEXT_LEVEL[i.level]!)}s expected</span></label>`));
   if (!i.parentId) props.push(prop('Colour', `<input class="inlcolor" type="color" data-fset="color" value="${esc(v.colorOf(i))}" aria-label="Colour">`));
   props.push(prop('Labels', ed('labels', i.labels.length ? i.labels.map((l) => `<span class="chip off">${esc(l)}</span>`).join(' ') : '<span class="sub">None</span>', 'labels')));
   const text = (field: string, title: string, val: string | undefined, empty: string) => `<div class="sec"><h3>${title}</h3>${inline === field ? inlineEditor(i, field)
     : `<button class="inl txt" data-inl="${field}" aria-label="Edit ${esc(title.toLowerCase())}">${val ? esc(val) : `<span class="sub">${empty}</span>`}<span class="pen">${IC.edit}</span></button>`}</div>`;
   const body = `
-    <div class="acts2" style="margin:4px 0 14px">${canStart ? `<button class="go primary" data-start="${esc(i.id)}">${IC.play}${plan ? 'Plan in a chat' : i.status === 'in_progress' ? 'Resume session' : 'Start session'}</button>` : ''}${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus}${lvIcon(NEXT_LEVEL[i.level]!)}${esc(cap(NEXT_LEVEL[i.level]!))}</button>` : ''}</div>
+    <div class="acts2" style="margin:4px 0 14px">${chatButton(i, 'go primary')}${latestChat(i.sessions) ? `<button class="btn" data-start="${esc(i.id)}">${IC.plus}New chat</button>` : `<button class="btn" data-addchat="${esc(i.id)}">${IC.ext}Add chat link</button>`}${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus}${lvIcon(NEXT_LEVEL[i.level]!)}${esc(cap(NEXT_LEVEL[i.level]!))}</button>` : ''}${i.level !== 'saga' ? `<button class="btn" data-move="${esc(i.id)}">${IC.out}Move to…</button>` : ''}</div>
     <div class="props">${props.join('')}</div>
     ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
@@ -673,7 +683,7 @@ function drawer(id: string) {
     ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
     ${st.length || (i.moreToCome && i.level === 'task') ? `<div class="sec"><h3>Subtasks</h3><ul class="list">${st.map((s) => `<li>${stIcon(s)}<button class="lb" data-open="${esc(s.id)}">${esc(s.title)}</button></li>`).join('')}${i.moreToCome && i.level === 'task' ? `<li class="moreli"><span class="st more">${IC.more}</span>More subtasks to come</li>` : ''}</ul></div>` : ''}
     ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
-    ${i.sessions.length ? `<div class="sec"><h3>Sessions</h3><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
+    ${i.sessions.length ? `<div class="sec"><div class="sech"><h3>Chats</h3><button class="btn sm" data-addchat="${esc(i.id)}">${IC.plus}Add link</button></div><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
     <div class="sec"><h3>Comments</h3>
       ${i.comments.length ? `<ol class="chat">${i.comments.map((c) => {
         const mine = isMine(c.author);
@@ -725,11 +735,11 @@ async function saveFields(id: string, fields: Record<string, unknown>, msg?: str
  * The MCP brief adds the rest.
  */
 function startPrompt(i: Item, type: string): string {
-  const plan = isPlanLevel(i.level);
+  const next = NEXT_LEVEL[i.level];
   const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n).trimEnd()}…` : t);
   const named = (x: Item) => `${x.title} (${v.statusWord(x)})`;
   const bullets = (xs: Item[], max = 8) => [...xs.slice(0, max).map((x) => `- ${named(x)}`), ...(xs.length > max ? [`- and ${xs.length - max} more`] : [])];
-  const L: string[] = [plan ? `Plan the ${i.level}: ${i.title}` : `${cap(i.level)}: ${i.title}`, `${location.origin}/#item-${i.id}`];
+  const L: string[] = [`${cap(i.level)}: ${i.title}`, `${location.origin}/#item-${i.id}`];
 
   // Where it sits
   const p = i.parentId ? v.get(i.parentId) : undefined;
@@ -738,7 +748,7 @@ function startPrompt(i: Item, type: string): string {
   if (!p) L.push(`A ${i.level} at the top of the tracker.`);
   else {
     L.push(`Part of the ${p.level} "${p.title}"${g ? `, in the ${g.level} "${g.title}"` : ''}.`);
-    const sib = v.work(p.id), others = sib.filter((x) => x !== i);
+    const sib = i.level === 'subtask' ? v.subtasks(p.id) : v.work(p.id), others = sib.filter((x) => x !== i);
     const more = p.moreToCome ? ` More ${i.level}s will be added to it later.` : '';
     if (!others.length) L.push(`This is the only ${i.level} in the ${p.level} for now.${more}`);
     else if (p.childOrder === 'ordered') {
@@ -757,17 +767,12 @@ function startPrompt(i: Item, type: string): string {
   if (i.context?.trim()) L.push(`Context: ${short(i.context.trim(), 400)}`);
   if (i.outcome?.trim()) L.push(`Actual outcome so far: ${short(i.outcome.trim(), 300)}`);
 
-  // Steps, or what is under it
-  if (plan) {
+  // What is under it
+  if (next) {
     const kids = v.children(i.id);
     L.push('', `WHAT IS UNDER IT${kids.length ? ` (${kids.filter((x) => x.status === 'done').length} of ${kids.length} done)` : ''}`);
-    if (kids.length) L.push(...bullets(kids, 12)); else L.push(`No ${NEXT_LEVEL[i.level]}s yet.`);
-    if (i.moreToCome) L.push(`More ${NEXT_LEVEL[i.level]}s are expected.`);
-  } else {
-    const subs = v.subtasks(i.id);
-    L.push('', `STEPS${subs.length ? ` (${subs.filter((x) => x.status === 'done').length} of ${subs.length} done)` : ''}`);
-    if (subs.length) L.push(...bullets(subs, 12)); else L.push('No subtasks yet.');
-    if (i.moreToCome) L.push('More subtasks are expected.');
+    if (kids.length) L.push(...bullets(kids, 12)); else L.push(`No ${next}s yet.`);
+    if (i.moreToCome) L.push(`More ${next}s are expected.`);
   }
 
   // Dependencies
@@ -793,53 +798,173 @@ function startPrompt(i: Item, type: string): string {
   }
 
   L.push('');
-  if (plan) L.push(`This is a planning chat about what goes under this ${i.level}, not the work itself.`);
+  if (next) L.push(`If I haven't said so, ask me first whether to plan the ${next}s under this ${i.level} or to do the work.`);
   L.push(`Start with start_session("${i.id}", "${type}") on the tracker MCP server.`);
   return L.join('\n');
 }
-/** Puts the prompt into a harness's start link or command. */
-function launchValue(h: Harness, prompt: string): string {
-  if (h.launch.kind === 'url') return h.launch.template.replace('{prompt}', encodeURIComponent(prompt));
-  return h.launch.template.replace('{prompt}', prompt.replace(/[\\"$`]/g, (c) => `\\${c}`));
-}
-/** Android apps that open these web addresses; Chrome stays in the browser for a plain link, so we ask for the app. */
-const ANDROID_APPS: Record<string, string> = { 'claude.ai': 'com.anthropic.claude' };
-function appHref(url: string): string {
-  if (!/Android/i.test(navigator.userAgent)) return url;
-  try {
-    const u = new URL(url), pkg = ANDROID_APPS[u.host];
-    if (!pkg || u.protocol !== 'https:') return url;
-    return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=https;package=${pkg};S.browser_fallback_url=${encodeURIComponent(url)};end`;
-  } catch { return url; }
-}
 function openStart(id: string, keep = false) {
   const i = v.get(id)!;
-  const plan = isPlanLevel(i.level);
+  const apps = startable();
   if (!keep || !start) {
     const ownId = v.harnessOf(i)?.id;
-    const pick = tracker.harnesses.find((h) => h.id === ownId) ?? tracker.harnesses.find((h) => myKey(h)) ?? tracker.harnesses[0];
+    const pick = apps.find((h) => h.id === ownId) ?? apps.find((h) => myKey(h)) ?? apps[0];
     start = { id, type: i.sessionType ?? typeIds()[0], harness: pick?.id };
   }
-  const h = tracker.harnesses.find((x) => x.id === start!.harness);
+  const h = apps.find((x) => x.id === start!.harness);
   const prompt = startPrompt(i, start.type);
   const dest = h ? v.destinationOf(i, h.id) : undefined;
-  const isUrl = h?.launch.kind === 'url';
-  const value = h ? launchValue(h, prompt) : prompt;
-  const choices = tracker.harnesses;
+  const links = h && startLinks(h, prompt, DEVICE);
   const noKey = h && !myKey(h);
   $('dlg').innerHTML = `
-    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${v.ancestors(i).reverse().map((a) => `<span>${lvIcon(a.level)}${esc(a.title)}</span>`).join('<span class="sep" aria-hidden="true">›</span>')}</div><h2>${lvIcon(i.level)} ${plan ? 'Plan ' : ''}${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
-    <div class="facts"><span class="ink">${esc(h ? h.name : 'No harness')}</span>${dest ? `<span>${esc(dest)}</span>` : ''}<span class="est">${plan ? '' : estMini(v.estimateOf(i))}</span></div>
+    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${v.ancestors(i).reverse().map((a) => `<span>${lvIcon(a.level)}${esc(a.title)}</span>`).join('<span class="sep" aria-hidden="true">›</span>')}</div><h2>${lvIcon(i.level)} ${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <div class="facts"><span class="ink">${esc(h ? h.name : 'No harness')}</span>${dest ? `<span>${esc(dest)}</span>` : ''}<span class="est">${estMini(v.estimateOf(i))}</span></div>
     ${noKey ? `<div class="warn">${IC.warn}You have no ${esc(h!.name)} key yet. Add one under Access, then connect ${esc(h!.name)} to the tracker.</div>` : ''}
-    ${choices.length > 1 ? `<div class="pills" style="margin:12px 0 0" aria-label="Harness">${choices.map((x) => `<button class="pill" data-sharness="${esc(x.id)}" aria-pressed="${x.id === h?.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}
+    ${apps.length > 1 ? `<div class="pills" style="margin:12px 0 0" aria-label="Harness">${apps.map((x) => `<button class="pill" data-sharness="${esc(x.id)}" aria-pressed="${x.id === h?.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}
     <div class="pills" style="margin:8px 0 0" aria-label="Session type">${tracker.sessionTypes.map((t) => `<button class="pill" data-stype="${esc(t.id)}" aria-pressed="${start!.type === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
-    <div class="prompt" id="launch-text">${esc(isUrl ? prompt : value)}</div>
-    <div class="acts">${h && isUrl ? `<a class="go primary" href="${esc(appHref(value))}" target="_blank" rel="noopener" data-launchcopy="launch-text">${IC.play}Open ${esc(h.name)}</a><button class="btn" data-copy="launch-text">Copy prompt</button>` : `<button class="go primary" data-copy="launch-text">${IC.play}${h ? 'Copy command' : 'Copy prompt'}</button>`}</div>
-    <p class="sub" style="font-size:13px;margin:10px 0 0">${plan ? `The chat is logged on this ${esc(i.level)} as a planning session. Its status stays as it is.` : 'The task is marked in progress when the agent calls start_session.'}</p>
+    <div class="prompt" id="launch-text">${esc(prompt)}</div>
+    <div class="acts">${links ? `<a class="go primary" ${linkAttrs(links.open)} data-launchcopy="launch-text">${IC.play}Open ${esc(h!.name)}</a>${links.project ? `<a class="btn" ${linkAttrs(links.project)} data-launchcopy="launch-text">${IC.ext}Open in the project</a>` : ''}` : ''}<button class="btn" data-copy="launch-text">${IC.copy}Copy prompt</button></div>
+    <p class="sub hint">${!links ? 'Add Claude or Codex under Settings, Access to open it from here.'
+      : `${links.fills ? 'The prompt is filled in.' : 'The prompt is copied; paste it in the app.'}${links.project ? ' “Open in the project” opens your project with the prompt copied, so paste it there.' : ''} <a href="${esc(links.web)}" target="_blank" rel="noopener" data-launchcopy="launch-text">Use the browser instead</a>`}</p>
+    <form class="form chatform" id="chatform" data-id="${esc(i.id)}"><label>Chat link, so you can continue it from here<span class="linkrow"><input name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://claude.ai/chat/…"><button class="btn" type="submit">Save</button></span></label></form>
     <details${briefOpen ? ' open' : ''} id="briefdet"><summary>What the agent gets</summary><pre class="brief">${esc(buildBrief(v, i, { sessionType: start.type, harnessId: h?.id }))}</pre></details>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
 }
+/* ---------- move and reorder ---------- */
+type Spot = { parentId: string | null; beforeId: string | null };
+/** The item that comes right after this one under the same parent. */
+const nextSibling = (i: Item) => { const s = v.children(i.parentId); return s[s.indexOf(i) + 1]?.id ?? null; };
+const placeName = (parentId: string | null) => (parentId ? v.get(parentId)!.title : 'the top');
+async function place(id: string, to: Spot, undo = true) {
+  const i = v.get(id)!, from: Spot = { parentId: i.parentId, beforeId: nextSibling(i) }, was = i.level;
+  try {
+    await api.call('PUT', `/items/${encodeURIComponent(id)}/place`, { ...to, expectedVersion: i.version });
+    if (to.parentId) open.add(to.parentId);
+    await reload();
+    const now = v.get(id)!;
+    toast(!undo ? 'Put back.' : to.parentId === from.parentId ? `Moved ${now.title}.` : `Moved ${now.title} to ${placeName(to.parentId)}${now.level !== was ? `. It is now ${now.level === 'epic' ? 'an' : 'a'} ${now.level}` : ''}.`,
+      undo ? { label: 'Undo', run: () => void place(id, from, false) } : undefined);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) return;
+    toast(e instanceof ApiError && e.status === 409 ? 'Changed elsewhere. Reloaded; try again.' : e instanceof Error ? e.message : 'Could not move.');
+    await reload();
+  }
+  render();
+  if (drawerId && v.get(drawerId)) drawer(drawerId);
+}
+
+let moveFor: string | null = null;
+function moveDialog(id: string) {
+  const i = v.get(id);
+  if (!i) return;
+  moveFor = id;
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Move ${esc(i.title)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p class="sub" style="margin:0">Pick where it goes. It takes the level that fits there, and so does everything under it.</p>
+    <label class="search depsearch">${IC.search}<input id="movesearch" type="search" placeholder="Search titles" autocomplete="off" aria-label="Search titles"></label>
+    <div class="deptree" id="movelist"></div>`;
+  $('dlg').classList.add('on', 'wide');
+  $('dlgscrim').classList.add('on');
+  drawMoves('');
+}
+function drawMoves(q: string) {
+  const i = v.get(moveFor!)!;
+  const rows: string[] = [];
+  const row = (pid: string | null, d: number, title: string, icon: string) => {
+    const l = levelsAfterMove(v, i, pid);
+    if (typeof l === 'string' || pid === i.parentId || !title.toLowerCase().includes(q)) return;
+    const to = l.get(i.id)!;
+    rows.push(`<button class="mv" style="--d:${q ? 0 : d}" data-moveto="${esc(pid ?? '')}">${icon}<span class="dt">${esc(title)}</span>${q && pid ? `<span class="sub">${esc(v.ancestors(v.get(pid)!).map((a) => a.title)[0] ?? '')}</span>` : ''}${to !== i.level ? `<span class="sub">becomes ${to === 'epic' ? 'an' : 'a'} ${to}</span>` : ''}</button>`);
+  };
+  row(null, 0, 'Top of the tracker', '');
+  const walk = (pid: string | null, d: number) => { for (const c of v.children(pid)) { row(c.id, d, c.title, lvIcon(c.level)); walk(c.id, d + 1); } };
+  walk(null, 0);
+  $('movelist').innerHTML = rows.join('') || '<p class="empty" style="padding:14px">Nowhere it fits.</p>';
+}
+
+/** Dragging a board row: at once with a mouse, after holding it for a moment on a touch screen. */
+let drag: { id: string; x: number; y: number; touch: boolean; on: boolean; timer?: number; spot?: Spot; ghost?: HTMLElement; scroll?: number } | null = null;
+let dragged = false; // swallows the click that ends a drag
+function dropSpot(x: number, y: number): { row: HTMLElement; cls: string; spot: Spot } | undefined {
+  const row = document.elementFromPoint(x, y)?.closest<HTMLElement>('#tree .tr');
+  const i = v.get(drag!.id);
+  if (!row || !i) return undefined;
+  const fits = (s: Spot) => typeof levelsAfterMove(v, i, s.parentId) !== 'string';
+  const after = (s: Spot): Spot => (s.beforeId === i.id ? { ...s, beforeId: nextSibling(i) } : s);
+  const more = row.dataset.moreof;
+  if (more) { const s = { parentId: more, beforeId: null }; return fits(s) ? { row, cls: 'dropbefore', spot: s } : undefined; }
+  const t = v.get(row.id.slice(4));
+  if (!t || t === i) return undefined;
+  const b = row.getBoundingClientRect(), f = (y - b.top) / b.height;
+  const into: Spot = { parentId: t.id, beforeId: null };
+  if (f > 0.28 && f < 0.72 && fits(into)) return { row, cls: 'dropinto', spot: into };
+  if (f < 0.5) { const s = after({ parentId: t.parentId, beforeId: t.id }); return fits(s) ? { row, cls: 'dropbefore', spot: s } : undefined; }
+  // Below an unfolded item is the place of its first child.
+  const s = after(open.has(t.id) && hasKids(t) ? { parentId: t.id, beforeId: v.children(t.id)[0].id } : { parentId: t.parentId, beforeId: nextSibling(t) });
+  return fits(s) ? { row, cls: 'dropafter', spot: s } : undefined;
+}
+function dragMove(x: number, y: number) {
+  const d = drag!, i = v.get(d.id)!;
+  d.x = x; d.y = y;
+  for (const el of document.querySelectorAll('.dropbefore,.dropafter,.dropinto')) el.classList.remove('dropbefore', 'dropafter', 'dropinto');
+  const hit = dropSpot(x, y);
+  const same = hit && hit.spot.parentId === i.parentId && hit.spot.beforeId === nextSibling(i) && hit.cls !== 'dropinto';
+  d.spot = hit && !same ? hit.spot : undefined;
+  if (d.spot) hit!.row.classList.add(hit!.cls);
+  const l = d.spot && levelsAfterMove(v, i, d.spot.parentId), to = l && typeof l !== 'string' ? l.get(i.id)! : i.level;
+  d.ghost!.innerHTML = `<b>${esc(i.title)}</b>${d.spot && d.spot.parentId !== i.parentId ? `<span>to ${esc(placeName(d.spot.parentId))}${to !== i.level ? `, becomes ${to === 'epic' ? 'an' : 'a'} ${to}` : ''}</span>` : ''}`;
+  d.ghost!.style.transform = `translate(${Math.min(x + 14, innerWidth - d.ghost!.offsetWidth - 8)}px,${y + 14}px)`;
+}
+function dragStart() {
+  const d = drag!;
+  d.on = true;
+  d.ghost = document.createElement('div');
+  d.ghost.className = 'ghost';
+  document.body.append(d.ghost);
+  document.body.classList.add('dragging');
+  document.getElementById(`row-${d.id}`)?.classList.add('lifted');
+  if (d.touch) navigator.vibrate?.(15);
+  // Near the edges the page scrolls along.
+  d.scroll = window.setInterval(() => {
+    const by = d.y < 90 ? -12 : d.y > innerHeight - 70 ? 12 : 0;
+    if (by) { window.scrollBy(0, by); dragMove(d.x, d.y); }
+  }, 16);
+  dragMove(d.x, d.y);
+}
+function dragEnd(drop: boolean) {
+  const d = drag;
+  drag = null;
+  if (!d) return;
+  clearTimeout(d.timer);
+  if (!d.on) return;
+  clearInterval(d.scroll);
+  d.ghost?.remove();
+  document.body.classList.remove('dragging');
+  for (const el of document.querySelectorAll('.dropbefore,.dropafter,.dropinto,.lifted')) el.classList.remove('dropbefore', 'dropafter', 'dropinto', 'lifted');
+  dragged = true;
+  setTimeout(() => { dragged = false; }, 0);
+  if (drop && d.spot) void place(d.id, d.spot);
+}
+function bindDrag() {
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target as HTMLElement, row = t.closest<HTMLElement>('#tree .tr[id]');
+    if (!row || drag || e.button !== 0 || !e.isPrimary || view !== 'board' || boardQuery || t.closest('.chev,.add,.dep')) return;
+    drag = { id: row.id.slice(4), x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch', on: false };
+    if (drag.touch) drag.timer = window.setTimeout(() => { if (drag) dragStart(); }, 400);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!drag || !e.isPrimary) return;
+    if (drag.on) { dragMove(e.clientX, e.clientY); return; }
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 7) return;
+    if (drag.touch) dragEnd(false); else dragStart();
+  });
+  document.addEventListener('pointerup', (e) => { if (e.isPrimary) dragEnd(true); });
+  document.addEventListener('pointercancel', () => dragEnd(false));
+  document.addEventListener('touchmove', (e) => { if (drag?.on) e.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', (e) => { if (drag?.touch) e.preventDefault(); });
+  document.addEventListener('keydown', (e) => { if (drag?.on && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); dragEnd(false); } }, true);
+  document.addEventListener('click', (e) => { if (dragged) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+}
+
 /* ---------- dependency picker ---------- */
 let depFor: string | null = null;
 let depSel = new Set<string>();
@@ -931,19 +1056,13 @@ async function setStatus(id: string, status: Item['status'], outcome?: string) {
   await write(() => api.call('PATCH', `/items/${encodeURIComponent(id)}`, { fields, expectedVersion: i.version }), `${i.title}: ${STATUS[status].toLowerCase()}.`);
 }
 let dlgLock = false;
-function closeDialog() { dlgLock = false; $('dlg').classList.remove('on', 'wide'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; depFor = null; }
+function closeDialog() { dlgLock = false; $('dlg').classList.remove('on', 'wide'); $('dlgscrim').classList.remove('on'); start = null; statusFor = null; depFor = null; moveFor = null; }
 function confirmDialog(title: string, text: string, action: string, onYes: () => void) {
   $('dlg').innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button class="go primary" id="yes">${esc(action)}</button><button class="btn" data-closedlg>Cancel</button></div>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
   $('yes').onclick = () => { closeDialog(); onYes(); };
 }
-/** Ready-made harnesses. */
-const PRESETS: { id: string; name: string; note: string; launch: Harness['launch'] }[] = [
-  { id: 'claude', name: 'Claude', note: 'Opens a new chat in Claude', launch: { kind: 'url', template: 'https://claude.ai/new?q={prompt}' } },
-  { id: 'claude-code', name: 'Claude Code', note: 'Copies a claude command for the terminal', launch: { kind: 'command', template: 'claude "{prompt}"' } },
-  { id: 'codex', name: 'Codex', note: 'Copies a codex command for the terminal', launch: { kind: 'command', template: 'codex "{prompt}"' } },
-];
 /** People to pick for a key; those who already have an active key on the harness are left out. */
 function personOptions(h: Harness | undefined, sel?: string, noneLabel?: string) {
   const me = currentEmail();
@@ -951,24 +1070,22 @@ function personOptions(h: Harness | undefined, sel?: string, noneLabel?: string)
   const emails = [...new Set([...(me ? [me] : []), ...(people ?? []).map((p) => p.email)])].filter((e) => !taken.has(e));
   return `${noneLabel ? `<option value="-">${esc(noneLabel)}</option>` : ''}${emails.map((e) => `<option value="${esc(e)}"${e === sel ? ' selected' : ''}>${esc(e === me ? `${nameOf(e)} (you)` : `${nameOf(e)} · ${e}`)}</option>`).join('')}<option value="">A shared key</option>`;
 }
-function customFields(h?: Harness) {
-  return `<label>Name<input name="name" ${h ? '' : 'data-custom '}value="${esc(h?.name ?? '')}" placeholder="Cursor"></label>
-    <div class="row2"><label>Start opens<select name="kind"><option value="url"${h?.launch.kind === 'url' ? ' selected' : ''}>A link</option><option value="command"${h?.launch.kind === 'command' ? ' selected' : ''}>A command</option></select></label>
-    <label>Link or command<input name="template" value="${esc(h?.launch.template ?? '')}" placeholder="https://example.com/new?q={prompt}"></label></div>
-    <p class="sub" style="margin:-4px 0 0;font-size:13px">{prompt} is replaced by the start message.</p>`;
+/** What an app opens, and the instructions for its chats. */
+function harnessFields(app: string | undefined, h?: Harness) {
+  return `${app === 'claude' ? `<label>Claude project<input name="project" value="${esc(h?.project ?? '')}" autocomplete="off" spellcheck="false" placeholder="https://claude.ai/project/…"></label><p class="sub hint">Paste the project's link. The start dialog then gets a button that opens it.</p>` : ''}
+    ${app === 'codex' ? `<label>Folder<input name="project" value="${esc(h?.project ?? '')}" autocomplete="off" spellcheck="false" placeholder="/Users/you/project"></label><p class="sub hint">New Codex chats open in this folder on your computer.</p>` : ''}
+    <label>Default context<textarea name="context" placeholder="Instructions for every chat in this app">${esc(h?.context ?? '')}</textarea></label>`;
 }
+const missingApps = () => HARNESS_APPS.filter((a) => !tracker.harnesses.some((h) => appOf(h) === a.id));
 const refreshPeople = (sel: string, h?: Harness, none?: string) => { if (!people) void loadPeople().then(() => { const el = document.querySelector<HTMLSelectElement>(sel); if (el) el.innerHTML = personOptions(h, el.value || currentEmail(), none); }); };
 function harnessDialog() {
   refreshPeople('#harnessform select[name=user]', undefined, 'No key yet');
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Add a harness</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <form class="form" id="harnessform">
       <fieldset class="presets"><legend>Which app</legend>
-        ${PRESETS.filter((p) => !tracker.harnesses.some((h) => h.preset === p.id)).map((p, n) => `<label class="preset"><input type="radio" name="preset" value="${esc(p.id)}"${n === 0 ? ' checked' : ''}><b>${esc(p.name)}</b><span class="sub">${esc(p.note)}</span></label>`).join('')}
-        <label class="preset"><input type="radio" name="preset" value=""${PRESETS.every((p) => tracker.harnesses.some((h) => h.preset === p.id)) ? ' checked' : ''}><b>Custom</b><span class="sub">Your own link or command</span></label>
+        ${missingApps().map((p, n) => `<label class="preset"><input type="radio" name="preset" value="${esc(p.id)}"${n === 0 ? ' checked' : ''}><b>${esc(p.name)}</b><span class="sub">Opens the app</span></label>`).join('')}
       </fieldset>
-      <div class="custom" ${PRESETS.every((p) => tracker.harnesses.some((h) => h.preset === p.id)) ? '' : 'hidden'}>${customFields()}</div>
       <label>Make a key for<select name="user">${personOptions(undefined, currentEmail(), 'No key yet')}</select></label>
-      <details><summary>Default context</summary><label>Instructions for every chat in this harness<textarea name="context"></textarea></label></details>
       <div class="acts2"><button class="go primary" type="submit">Add</button></div>
     </form>`;
   $('dlg').classList.add('on');
@@ -979,9 +1096,8 @@ function editHarnessDialog(id: string) {
   if (!h) return;
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">${esc(h.name)}</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <form class="form" id="editharnessform" data-id="${esc(h.id)}">
-      ${customFields(h)}
-      <label>Default context<textarea name="context">${esc(h.context ?? '')}</textarea></label>
-      <div class="acts2"><button class="btn danger" type="button" data-delharness="${esc(h.id)}">Delete harness</button><span class="sp"></span><button class="go primary" type="submit">Save</button></div>
+      ${appOf(h) ? harnessFields(appOf(h), h) : `<p class="sub">The tracker no longer starts chats in ${esc(h.name)}. Its keys still work, and old sessions keep the name after you delete it.</p>`}
+      <div class="acts2"><button class="btn danger" type="button" data-delharness="${esc(h.id)}">Delete harness</button><span class="sp"></span>${appOf(h) ? '<button class="go primary" type="submit">Save</button>' : ''}</div>
     </form>`;
   $('dlg').classList.add('on');
   $('dlgscrim').classList.add('on');
@@ -1106,27 +1222,28 @@ async function createItem(pid: string | null, level: Level, fields: Partial<Item
   } catch (e) { toast(e instanceof Error ? e.message : 'Could not add.'); }
 }
 
-/** Ways to open a session's chat: the link itself, plus the Claude Desktop form of a claude.ai chat. */
-function sessionLinks(url: string): { label: string; href: string }[] {
-  const chat = /^(?:https:\/\/|claude:\/\/)claude\.ai\/chat\/([\w-]+)/i.exec(url);
-  if (chat) return [{ label: 'Claude', href: `https://claude.ai/chat/${chat[1]}` }, { label: 'Desktop', href: `claude://claude.ai/chat/${chat[1]}` }];
-  if (/^https:\/\/claude\.ai\/code\//i.test(url)) return [{ label: 'Claude Code', href: url }];
-  if (/^codex:\/\//i.test(url)) return [{ label: 'Codex', href: url }];
-  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(url);
-  if (!m || ['javascript', 'data', 'vbscript', 'file', 'blob'].includes(m[1].toLowerCase())) return [];
-  return [{ label: /^https?$/i.test(m[1]) ? m[2].replace(/^www\./, '') : m[1], href: url }];
-}
 function sessionRow(s: Item['sessions'][number]) {
-  const links = s.url ? sessionLinks(s.url) : [];
-  const a = (l: { label: string; href: string }, first: boolean) => `<a class="${first ? 'go primary' : 'btn'} sm" href="${esc(l.href)}"${/^https?:/i.test(l.href) ? ' target="_blank" rel="noopener"' : ''}>${first ? IC.ext : ''}${esc(l.label)}</a>`;
+  const l = s.url ? chatLink(s.url, DEVICE) : undefined;
   return `<li class="srow"><span class="est">${typeIcon(s.type)}</span><span class="smain"><span>${s.kind === 'plan' ? 'Planning · ' : ''}${esc(hName(s.harness))}${s.user && s.user !== currentEmail() ? ` (${esc(nameOf(s.user))})` : ''} · ${esc(when(s.startedAt))}</span><span class="sub">${s.endedAt ? `ended ${esc(when(s.endedAt))}` : 'open'}</span></span>
-    <span class="slinks">${links.map((l, n) => a(l, n === 0)).join('')}<button class="btn sm" data-slink="${esc(s.id)}"${links.length ? ` aria-label="Change link"` : ''}>${links.length ? IC.edit : 'Add link'}</button></span></li>`;
+    <span class="slinks">${l ? `<a class="btn sm" ${linkAttrs(l.href)}>${IC.ext}${esc(l.label)}</a>${l.web ? `<a class="btn sm" href="${esc(l.web)}" target="_blank" rel="noopener">Browser</a>` : ''}` : ''}<button class="btn sm" data-slink="${esc(s.id)}"${l ? ' aria-label="Change link"' : ''}>${l ? IC.edit : 'Add link'}</button></span></li>`;
+}
+/** Adds a chat's link to an item, whether or not an AI ever started a session on it. */
+function chatDialog(id: string) {
+  const i = v.get(id);
+  if (!i) return;
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Add a chat</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <p class="sub" style="margin:0 0 12px">Paste the address of a chat about ${esc(i.title)}: a claude.ai chat, or a Codex link like codex://threads/…</p>
+    <form class="form" id="chatform" data-id="${esc(id)}"><label>Link<input name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" required placeholder="https://claude.ai/chat/…"></label>
+      <div class="acts2"><button class="go primary" type="submit">Save</button></div></form>`;
+  $('dlg').classList.add('on');
+  $('dlgscrim').classList.add('on');
+  (document.querySelector('#chatform input') as HTMLInputElement).focus();
 }
 function linkDialog(sid: string) {
   const id = sid.split('~')[0], i = v.get(id), s = i?.sessions.find((x) => x.id === sid);
   if (!i || !s) return;
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><h2 style="flex:1">Link to the chat</h2><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
-    <p class="sub" style="margin:0 0 12px">Paste the address of the chat for ${esc(i.title)}: a claude.ai chat or Claude Code link, or a Codex link like codex://threads/…</p>
+    <p class="sub" style="margin:0 0 12px">Paste the address of the chat for ${esc(i.title)}: a claude.ai chat, or a Codex link like codex://threads/…</p>
     <form class="form" id="linkform" data-sid="${esc(sid)}">
       <label>Link<input name="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" value="${esc(s.url ?? '')}" placeholder="https://claude.ai/chat/…"></label>
       <div class="acts2">${s.url ? '<button class="btn" type="button" data-unlink>Remove link</button>' : ''}<button class="go primary" type="submit">Save</button></div>
@@ -1148,12 +1265,13 @@ async function copyFrom(btn: HTMLElement, srcId: string) {
 }
 
 function bindEvents() {
+  bindDrag();
   const setMenu = (on: boolean) => { $('menu').classList.toggle('on', on); $('menubtn').setAttribute('aria-expanded', String(on)); };
   document.addEventListener('click', async (e) => {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-addchat],[data-move],[data-moveto],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -1261,6 +1379,9 @@ function bindEvents() {
     if ('close' in ds || t.id === 'scrim') { closeDrawer(); return; }
     if (ds.deps) { depDialog(ds.deps); return; }
     if (ds.slink) { linkDialog(ds.slink); return; }
+    if (ds.addchat) { chatDialog(ds.addchat); return; }
+    if (ds.move) { moveDialog(ds.move); return; }
+    if (ds.moveto !== undefined && moveFor) { const id = moveFor; closeDialog(); await place(id, { parentId: ds.moveto || null, beforeId: null }); return; }
     if (ds.nomore) {
       const p = v.get(ds.nomore);
       if (p) await write(() => api.call('PATCH', `/items/${encodeURIComponent(p.id)}`, { fields: { moreToCome: false }, expectedVersion: p.version }), `Nothing more to come in ${p.title}.`);
@@ -1353,6 +1474,16 @@ function bindEvents() {
       await saveLines([...(tracker.lines ?? []).filter((l) => l.id !== id), line].sort((a, b) => a.date.localeCompare(b.date)), 'Line saved.');
       return;
     }
+    if (form.id === 'chatform') {
+      const url = String(new FormData(form).get('url') ?? '').trim();
+      if (!url) return;
+      const body = { url, harness: start?.harness, sessionType: start?.type };
+      try { await api.call('POST', `/items/${encodeURIComponent(form.dataset.id!)}/chat`, body); }
+      catch (err) { toast(err instanceof Error ? err.message : 'Could not save the link.'); return; }
+      closeDialog();
+      await write(async () => undefined, 'Chat linked.');
+      return;
+    }
     if (form.id === 'linkform') {
       await saveLink(form.dataset.sid!, String(new FormData(form).get('url') ?? '').trim());
       return;
@@ -1380,16 +1511,11 @@ function bindEvents() {
     }
     if (form.id === 'harnessform') {
       const f = new FormData(form);
-      const preset = PRESETS.find((p) => p.id === f.get('preset'));
-      const body = {
-        context: f.get('context') || undefined,
-        ...(preset ? { name: preset.name, launch: preset.launch, preset: preset.id }
-          : { name: String(f.get('name') ?? '').trim(), launch: { kind: f.get('kind'), template: String(f.get('template') ?? '').trim() } }),
-      };
+      const body = { preset: String(f.get('preset')) };
       const user = String(f.get('user') ?? '-');
       try {
         const h = await api.call<Harness>('POST', '/harnesses', body);
-        if (user === '-') { closeDialog(); await reload(); render(); toast(`Added ${h.name}. Give people a key when they need one.`); }
+        if (user === '-') { closeDialog(); await reload(); render(); toast(`Added ${h.name}. Edit it to choose what it opens.`); }
         else await makeKey(h, user || undefined);
       } catch (err) { toast(err instanceof Error ? err.message : 'Could not add.'); }
     }
@@ -1419,8 +1545,7 @@ function bindEvents() {
     }
     if (form.id === 'editharnessform') {
       const f = new FormData(form);
-      const body = { name: String(f.get('name') ?? '').trim(), context: String(f.get('context') ?? ''),
-        launch: { kind: f.get('kind'), template: String(f.get('template') ?? '').trim() } };
+      const body = { project: String(f.get('project') ?? ''), context: String(f.get('context') ?? '') };
       closeDialog();
       await write(() => api.call('PUT', `/harnesses/${encodeURIComponent(form.dataset.id!)}`, body), 'Harness saved.');
     }
@@ -1444,12 +1569,6 @@ function bindEvents() {
       return;
     }
     if (t.id === 'keyack') { dlgLock = !t.checked; ($('keydone') as HTMLButtonElement).disabled = !t.checked; return; }
-    if (t.name === 'preset' && t.closest('#harnessform')) {
-      const custom = !t.value, box = document.querySelector<HTMLElement>('#harnessform .custom')!;
-      box.hidden = !custom;
-      for (const el of box.querySelectorAll<HTMLInputElement>('[data-custom],input[name=template]')) el.required = custom;
-      return;
-    }
     if (ds.deppick && depFor) { if (t.checked) depSel.add(ds.deppick); else depSel.delete(ds.deppick); drawDeps(); return; }
     if (ds.cap !== undefined || ds.note !== undefined) {
       const week = ds.cap ?? ds.note!;
@@ -1472,6 +1591,7 @@ function bindEvents() {
   document.addEventListener('input', (e) => {
     const t = e.target as HTMLElement;
     if (t.id === 'boardsearch') { boardQuery = (t as HTMLInputElement).value; $('tree').innerHTML = treeHtml(); return; }
+    if (t.id === 'movesearch' && moveFor) drawMoves((t as HTMLInputElement).value.trim().toLowerCase());
     if (t.id === 'depsearch' && depFor) { depQuery = (t as HTMLInputElement).value; drawDeps(); }
     if (t.id === 'commentin') { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 200)}px`; }
   });

@@ -14,10 +14,11 @@ const guides: Guide[] = [
 The tracker holds one project's work as a tree of items:
 
 - **saga** (optional) > **epic** > **feature** > **task** > **subtask** (optional)
-- A **task** is one AI session. Its **subtasks** are the steps inside that session.
-- On a saga, epic or feature the owner can start a **planning chat**: working out what goes under it,
-  without doing the work. It is logged as a session but doesn't change the status.
-- A **feature** is several sessions on one topic, done the same way (for example one task per community).
+- The level only says how deep an item sits. An item that moves elsewhere takes the level that fits there.
+- A **session** is one AI chat on an item, and every level can have them. In a session you and the owner
+  **plan** (work out what goes under the item) or **do** (the work itself). The owner chooses.
+- A **task** is usually one session, with **subtasks** as its steps. A **feature** is usually several tasks
+  on one topic, done the same way (for example one task per community).
 - An **epic** is a large area of work made of features.
 
 ## Status
@@ -42,16 +43,16 @@ estimates, dependencies and the owner's weekly capacity to forecast dates. You r
     description: 'Each step of a session in full, with examples of every tool call.',
     body: `# Session workflow
 
-A session works on exactly one item, usually a task. The owner starts it and guides it.
+A session works on exactly one item, at any level. The owner starts it and guides it.
 
 1. **Start.** \`start_session(itemId, sessionType, url?)\` marks the item in progress, logs the session and
    returns the brief. If the owner opened the chat with a start prompt, call it first. Pass \`url\` if you
-   know the link to this chat. On a saga, epic or feature it starts a planning chat instead: read \`plan-session\`.
+   know the link to this chat. If it isn't clear whether to plan or to do the work, ask. To plan, read \`plan-session\`.
 2. **Expected outcome.** The description is the expected outcome. Check that it says exactly what should
    exist when the item is done, and where it goes. If not, ask. Save the agreed wording:
    \`update_item("t-abc123", { description: "Make: …\\nWhy: …\\nWhere: …" })\`
-3. **Steps.** If the item has subtasks, go through them with the owner and confirm or change them.
-   If it has none, agree the steps first and add each one:
+3. **Steps.** If the item has children, go through them with the owner and confirm or change them.
+   If it has none and the work needs them, agree them first and add each one, one level down:
    \`create_item("t-abc123", "subtask", { title: "Retell the story" })\`
 4. **Work.** One step at a time. When a step is done:
    \`update_item("s-def456", { status: "done" })\`
@@ -130,7 +131,7 @@ The brief is built fresh for every session, in this order:
    its status, and the outcome of each done sibling.
 7. Read first: the links of every parent and of the item itself.
 8. The item: title, status, earlier sessions, description (the expected outcome), context, the actual
-   outcome so far if any, subtasks (or, in a planning chat, what is under it), what needs it.
+   outcome so far if any, what is under it, what needs it.
 9. Earlier chats on the item that have a link, and its latest comments.
 
 Context adds up from top to bottom. A destination is taken from the nearest level that sets one.
@@ -143,10 +144,10 @@ Use \`get_item\` for anything else, such as outcomes of other items or comments.
     description: 'What every field means and who sets it, and how deleting works.',
     body: `# Data model fields
 
-- \`id\`: set by the tracker. Prefix shows the level (e for epic, f for feature, t for task, s for subtask, g for saga).
-- \`level\`, \`parentId\`, \`position\`: place in the tree. Set when created; change only when the owner asks.
+- \`id\`: set by the tracker. Prefix shows the level it was created at (e for epic, f for feature, t for task, s for subtask, g for saga).
+- \`level\`, \`parentId\`, \`position\`: place in the tree. Change only when the owner asks. Set \`parentId\` to move an item: it and everything under it take the level that fits the new place, and their ids stay the same.
 - \`childOrder\`: \`ordered\` means each child waits for the one before it; \`unordered\` means any order.
-- \`moreToCome\`: \`true\` when more children are expected later that nobody has written down yet. It keeps the item from looking finished. New sagas, epics and features get \`true\` unless you pass \`false\`; new tasks get \`false\`; subtasks never have it. Set it to \`false\` once the owner says all children are known. It is cleared when the item is done.
+- \`moreToCome\`: \`true\` when more children are expected later that nobody has written down yet. It keeps the item from looking finished. New sagas and epics get \`true\` unless you pass \`false\`; features and tasks get \`false\`; subtasks never have it. Set it to \`false\` once the owner says all children are known. It is cleared when the item is done.
 - \`color\`: sagas and epics, their colour in the timeline. The tracker picks one when none is given; the owner usually changes it in the app.
 - \`status\`: \`todo\`, \`in_progress\`, \`done\`. Set by the owner, or by you after their go.
 - \`dependsOn\`: items that must be done first. Change with \`add_dependency\` / \`remove_dependency\`.
@@ -176,7 +177,7 @@ many items will go. Finished work is marked \`done\`, never deleted.
 
 Always agree the item with the owner first, then call
 \`create_item(parentId, level, { title, description, ... })\`. Use \`parentId: null\` only for epics and sagas.
-New sagas, epics and features get \`moreToCome: true\` unless you pass \`false\`; new tasks get \`false\`. Pass \`moreToCome: false\` when the owner says the list of children is complete, or \`true\` on a task when more subtasks are expected.
+New sagas and epics get \`moreToCome: true\` unless you pass \`false\`; features and tasks get \`false\`. Pass \`moreToCome: false\` when the owner says the list of children is complete, or \`true\` on a feature or task when more is expected under it.
 
 ## Epic
 - title, description (the area of work and when it is finished), \`planned.start\` (required)
@@ -198,12 +199,11 @@ New sagas, epics and features get \`moreToCome: true\` unless you pass \`false\`
   },
   {
     id: 'plan-session',
-    name: 'Plan an epic or feature',
-    description: 'A planning chat: work out what goes under an item, without doing the work. Read in a planning session.',
-    body: `# Plan an epic or feature
+    name: 'Plan an item',
+    description: 'Work out what goes under an item, without doing the work. Read when the owner wants to plan.',
+    body: `# Plan an item
 
-A planning chat is started on a saga, epic or feature. \`start_session\` logs it as a planning session and
-leaves the item's status alone. You and the owner decide what goes under the item; nobody does the work here.
+When the owner wants to plan, you decide together what goes under the item. Nobody does the work yet.
 
 ## How it goes
 1. Ask the owner what they want to look at first. They may want to talk the idea through, review what is
@@ -216,7 +216,7 @@ leaves the item's status alone. You and the owner decide what goes under the ite
    \`create_item("e-abc123", "feature", { title: "Aldous graves", description: "Make: …" })\`
    \`add_dependency("f-def456", "f-abc789")\`
    \`update_item("f-def456", { moreToCome: false })\` once nothing more is expected.
-4. Don't start the work of a task here. When the owner wants to, they start that task's own session.
+4. Don't start on the work unless the owner asks. They can also start a session on one of the new items.
 
 ## Finish, only when the owner asks
 1. Summarise what changed in the tracker.
@@ -246,5 +246,5 @@ Only when the owner says to finish. Go through these one by one and wait for the
   },
 ];
 
-export const FRAMEWORK: Framework = { version: '0.3.0', guides };
+export const FRAMEWORK: Framework = { version: '0.4.0', guides };
 export const guideById = (id: string) => guides.find((g) => g.id === id);

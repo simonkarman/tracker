@@ -1,5 +1,5 @@
-import { DynamoDBClient, ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
-import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
+import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { DeletedEntry, HarnessKeyRecord, HarnessRecord, Item, LegacyHarnessRecord, Tracker, TrackerSettings, WeekCapacity } from '@tracker/core';
 import { NotFound, VersionConflict, isLegacy, legacyKey, publicHarnesses, type Row, type Store } from './store.ts';
 
@@ -65,6 +65,25 @@ export class DynamoStore implements Store {
         throw new VersionConflict(item.id, cur.Item?.version as number | undefined);
       }
       throw e;
+    }
+  }
+
+  async putItems(trackerId: string, items: Item[]) {
+    if (!items.length) return;
+    try {
+      await this.doc.send(new TransactWriteCommand({
+        TransactItems: items.map((item) => ({ Put: {
+          TableName: this.table,
+          Item: { pk: `TRACKER#${trackerId}`, sk: `ITEM#${item.id}`, version: item.version, data: item },
+          ConditionExpression: 'version = :v', ExpressionAttributeValues: { ':v': item.version - 1 },
+        } })),
+      }));
+    } catch (e) {
+      if (!(e instanceof TransactionCanceledException)) throw e;
+      const n = e.CancellationReasons?.findIndex((r) => r.Code === 'ConditionalCheckFailed' || r.Code === 'TransactionConflict') ?? -1;
+      if (n < 0) throw e;
+      const cur = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `TRACKER#${trackerId}`, sk: `ITEM#${items[n].id}` } }));
+      throw new VersionConflict(items[n].id, cur.Item?.version as number | undefined);
     }
   }
 

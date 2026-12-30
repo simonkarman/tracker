@@ -1,5 +1,5 @@
 import {
-  NEXT_LEVEL, TrackerView, isPlanLevel, moreToComeDefault, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
+  NEXT_LEVEL, TrackerView, appOf, appOfUrl, levelsAfterMove, moreToComeDefault, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
   type Author, type DeletedEntry, type Item, type Level,
 } from '@tracker/core';
 import { VersionConflict, type Store } from './store/store.ts';
@@ -35,6 +35,11 @@ export class TrackerService {
     item.updatedBy = this.author;
     await this.store.putItem(this.trackerId, item, expected);
     return item;
+  }
+  /** Saves several existing items at once: all of them, or none when one changed in the meantime. */
+  private async saveAll(items: Item[]) {
+    for (const i of items) { i.version++; i.updatedAt = nowIso(); i.updatedBy = this.author; }
+    await this.store.putItems(this.trackerId, items);
   }
   private must(v: TrackerView, id: string): Item {
     const i = v.get(id);
@@ -72,15 +77,63 @@ export class TrackerService {
     const expected = expectedVersion ?? cur.version;
     if (cur.version !== expected) throw new VersionConflict(id, cur.version);
     for (const k of Object.keys(patch)) if (!(EDITABLE as readonly string[]).includes(k)) throw new UserError(`Field ${k} can't be changed directly.`);
-    if (patch.parentId !== undefined && patch.parentId !== cur.parentId) {
-      const np = patch.parentId ? this.must(v, patch.parentId) : undefined;
-      if (np ? NEXT_LEVEL[np.level] !== cur.level : cur.level !== 'epic' && cur.level !== 'saga') throw new UserError(`A ${cur.level} can't move there.`);
-      if (np && [np, ...v.ancestors(np)].some((a) => a.id === id)) throw new UserError('An item can\'t move inside itself.');
-    }
+    if (patch.parentId !== undefined && patch.parentId !== cur.parentId) return this.move(v, cur, patch);
     const next = structuredClone(cur);
     applyPatch(next, patch, this.today);
     next.version = cur.version + 1;
     return this.save(next, expected);
+  }
+
+  /** Moves an item to another parent. It and everything under it take the level that fits the new place. */
+  private async move(v: TrackerView, cur: Item, patch: ItemPatch): Promise<Item> {
+    const parentId = patch.parentId ?? null;
+    const levels = levelsAfterMove(v, cur, parentId);
+    if (typeof levels === 'string') throw new UserError(levels);
+    const next = structuredClone(cur);
+    applyPatch(next, { position: endOf(v, parentId), ...patch, parentId }, this.today);
+    const changed: Item[] = [next];
+    for (const [id, level] of levels) {
+      if (id === cur.id) { setLevel(next, level); continue; }
+      const c = v.get(id)!;
+      if (c.level !== level) { const n = structuredClone(c); setLevel(n, level); changed.push(n); }
+    }
+    if (!parentId) {
+      if (!next.planned.start) next.planned = { ...next.planned, start: this.today };
+      next.color ??= v.nextColor();
+    }
+    // A new parent brings its own dependencies along: refuse when that would make something wait on itself.
+    const byId = new Map(changed.map((i) => [i.id, i]));
+    const after = new TrackerView({ ...v.tracker, items: v.tracker.items.map((i) => byId.get(i.id) ?? i) }, this.today);
+    for (const i of after.tracker.items) for (const d of i.dependsOn) {
+      if (v.get(d) && after.reaches(d, i.id) && !v.reaches(d, i.id)) throw new UserError(`That would make a loop: ${v.get(d)!.title} would wait on ${i.title}, which waits on it.`);
+    }
+    if (changed.length > 100) throw new UserError('That is more than 100 items to change at once. Move a smaller part.');
+    await this.saveAll(changed);
+    return next;
+  }
+
+  /** Puts an item somewhere in the tree: under parentId, right before one of its children, or last. */
+  async placeItem(id: string, parentId: string | null, beforeId: string | null, expectedVersion?: number): Promise<Item> {
+    let v = await this.view();
+    this.must(v, id);
+    if (parentId) this.must(v, parentId);
+    const spot = () => {
+      const sib = v.children(parentId).filter((s) => s.id !== id);
+      const at = beforeId ? sib.findIndex((s) => s.id === beforeId) : sib.length;
+      if (at < 0) throw new UserError('The item it should come before is no longer there.');
+      const hi = sib[at]?.position, lo = at > 0 ? sib[at - 1].position : (hi ?? 2) - 2;
+      return hi === undefined ? Math.floor(lo) + 1 : (lo + hi) / 2 > lo && (lo + hi) / 2 < hi && hi - lo > 1e-6 ? (lo + hi) / 2 : undefined;
+    };
+    let position = spot();
+    if (position === undefined) {
+      // No room between the two: number the siblings again first.
+      const moved = v.children(parentId).filter((s) => s.id !== id).map((s, n) => ({ s, n: n + 1 })).filter(({ s, n }) => s.position !== n)
+        .map(({ s, n }) => ({ ...structuredClone(s), position: n }));
+      for (let i = 0; i < moved.length; i += 100) await this.saveAll(moved.slice(i, i + 100));
+      v = await this.view();
+      position = spot()!;
+    }
+    return this.updateItem(id, { parentId, position }, expectedVersion);
   }
 
   async addDependency(id: string, dependsOnId: string): Promise<Item> {
@@ -177,6 +230,13 @@ export class TrackerService {
     }
     const clash = items.find((i) => v.get(i.id));
     if (clash) throw new UserError(`An item with id ${clash.id} exists again, so this can't be restored.`);
+    // The parent may have moved to another level since: then these follow it.
+    const root = items.find((i) => i.id === entry.rootId);
+    if (root && entry.parentId) {
+      const levels = levelsAfterMove(new TrackerView({ ...v.tracker, items: [...v.tracker.items, ...items] }, this.today), root, entry.parentId);
+      if (typeof levels === 'string') throw new UserError(levels);
+      for (const i of items) if (levels.get(i.id)) setLevel(i, levels.get(i.id)!);
+    }
     // Parents before children.
     const depth = (i: Item) => { let d = 0, p = i.parentId; while (p && items.some((x) => x.id === p)) { d++; p = items.find((x) => x.id === p)!.parentId; } return d; };
     for (const i of [...items].sort((a, b) => depth(a) - depth(b))) await this.save({ ...i, version: i.version + 1 }, undefined);
@@ -196,19 +256,50 @@ export class TrackerService {
     const link = url ? checkLink(url) : undefined;
     const v = await this.view();
     const cur = this.must(v, id);
-    const plan = isPlanLevel(cur.level);
-    if (cur.status === 'done' && !plan) throw new UserError(`${cur.title} is already done. Set it back to todo first if there is more to do.`);
-    if (cur.level === 'subtask') throw new UserError('A subtask is a step inside its task\'s session. Start a session on the task instead.');
     const type = sessionType ?? cur.sessionType ?? v.tracker.sessionTypes[0]?.id;
     if (!type || !v.tracker.sessionTypes.some((t) => t.id === type)) throw new UserError(`Unknown session type ${sessionType}.`);
     const next = structuredClone(cur);
-    const sid = makeSessionId(id, cur.sessions.length + 1);
-    next.sessions.push({ id: sid, harness: this.harnessId ?? this.author, ...(this.user ? { user: this.user } : {}), type, startedAt: nowIso(), ...(link ? { url: link } : {}), ...(plan ? { kind: 'plan' as const } : {}) });
-    // A planning chat leaves the status alone; working on a task puts it in progress.
-    if (!plan && next.status === 'todo') { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
+    const harness = this.harnessId ?? this.author;
+    // The owner may have pasted this chat's link just before the AI got here: then it is the same session.
+    const last = next.sessions.at(-1);
+    const joins = last?.attached && last.harness === harness && !last.endedAt && (!link || link === last.url)
+      && Date.now() - Date.parse(last.startedAt) < 3600_000;
+    let sid: string;
+    if (last && joins) {
+      sid = last.id;
+      delete last.attached;
+      Object.assign(last, { type, ...(this.user ? { user: this.user } : {}) });
+    } else {
+      sid = makeSessionId(id, cur.sessions.length + 1);
+      next.sessions.push({ id: sid, harness, ...(this.user ? { user: this.user } : {}), type, startedAt: nowIso(), ...(link ? { url: link } : {}) });
+    }
+    if (next.status === 'todo') { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
     next.version = cur.version + 1;
     await this.save(next, cur.version);
     return { item: next, sessionId: sid, view: await this.view() };
+  }
+
+  /**
+   * Adds the link of a chat to an item, from the web app. It goes on the newest session when that one is
+   * still open and has no link; otherwise it becomes a session of its own.
+   */
+  async attachChat(id: string, url: string, harnessId?: string, sessionType?: string): Promise<Item> {
+    const link = checkLink(url);
+    const v = await this.view();
+    const cur = this.must(v, id);
+    if (cur.sessions.some((s) => s.url === link)) return cur;
+    const next = structuredClone(cur);
+    const last = next.sessions.at(-1);
+    if (last && !last.url && !last.endedAt) last.url = link;
+    else {
+      const app = appOfUrl(link);
+      const harness = v.tracker.harnesses.find((h) => app && appOf(h) === app)?.id ?? harnessId ?? v.harnessOf(cur)?.id ?? app ?? 'claude';
+      const type = v.tracker.sessionTypes.find((t) => t.id === (sessionType ?? cur.sessionType))?.id ?? v.tracker.sessionTypes[0]?.id;
+      if (!type) throw new UserError('Add a session type in the settings first.');
+      next.sessions.push({ id: makeSessionId(id, cur.sessions.length + 1), harness, ...(this.author.includes('@') ? { user: this.author } : {}), type, url: link, startedAt: nowIso(), attached: true });
+    }
+    next.version = cur.version + 1;
+    return this.save(next, cur.version);
   }
 
   /** Sets or clears the link to a session's chat. */
@@ -249,6 +340,15 @@ export function checkLink(raw: string): string {
   }
   if (url.length > 2000) throw new UserError('That link is too long.');
   return url;
+}
+
+/** The place after the last child. */
+const endOf = (v: TrackerView, parentId: string | null) => Math.floor(Math.max(0, ...v.children(parentId).map((s) => s.position))) + 1;
+
+/** A subtask has no children, so it can't expect more of them. */
+function setLevel(item: Item, level: Level) {
+  item.level = level;
+  if (level === 'subtask') delete item.moreToCome;
 }
 
 function applyPatch(item: Item, patch: ItemPatch, today: string) {

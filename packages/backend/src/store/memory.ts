@@ -28,6 +28,11 @@ export class MemoryStore implements Store {
     if (expectedVersion === undefined ? !!cur : cur?.version !== expectedVersion) throw new VersionConflict(item.id, cur?.version);
     m.set(item.id, structuredClone(item));
   }
+  async putItems(trackerId: string, items: Item[]) {
+    const m = this.items.get(trackerId);
+    for (const i of items) if (m?.get(i.id)?.version !== i.version - 1) throw new VersionConflict(i.id, m?.get(i.id)?.version);
+    for (const i of items) m!.set(i.id, structuredClone(i));
+  }
   async deleteItem(trackerId: string, itemId: string, expectedVersion: number | undefined) {
     const m = this.items.get(trackerId);
     const cur = m?.get(itemId);

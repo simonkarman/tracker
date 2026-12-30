@@ -1,5 +1,6 @@
-import type { HarnessId, Item, ItemId, Sessions, SessionType, Tracker, WeekCapacity } from './model.ts';
+import type { HarnessId, Item, ItemId, Level, Sessions, SessionType, Tracker, WeekCapacity } from './model.ts';
 import { addDays, mondayOf, maxDate } from './dates.ts';
+import { NEXT_LEVEL } from './ids.ts';
 
 export type BlockReason = 'depends on' | 'parent depends on' | 'comes after';
 export interface Blocker { id: ItemId; reason: BlockReason }
@@ -232,11 +233,31 @@ export class TrackerView {
 /** Colours for epics and sagas in the timeline. */
 export const EPIC_COLORS = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
 
-/** Whether a new item expects more children by default: yes above tasks, no for tasks, never for subtasks. */
-export const moreToComeDefault = (level: Item['level']): boolean => level === 'saga' || level === 'epic' || level === 'feature';
+/** Whether a new item expects more children by default: only sagas and epics. */
+export const moreToComeDefault = (level: Item['level']): boolean => level === 'saga' || level === 'epic';
 
-/** A planning chat is about what goes under an item; work happens in tasks. */
-export const isPlanLevel = (level: Item['level']): boolean => level === 'saga' || level === 'epic' || level === 'feature';
+/**
+ * The levels an item and everything under it get when it moves under another parent (null: the top).
+ * A level follows from the place in the tree. Returns the reason when the move isn't possible.
+ */
+export function levelsAfterMove(v: TrackerView, item: Item, parentId: ItemId | null): Map<ItemId, Level> | string {
+  const parent = parentId ? v.get(parentId) : undefined;
+  if (parentId && !parent) return `No item with id ${parentId}.`;
+  if (item.level === 'saga') return parent ? 'A saga stays at the top.' : new Map(levelsUnder(v, item, 'saga')!);
+  if (parent && [parent, ...v.ancestors(parent)].some((a) => a.id === item.id)) return 'An item can\'t move inside itself.';
+  const level = parent ? NEXT_LEVEL[parent.level] : 'epic';
+  const levels = level && levelsUnder(v, item, level);
+  return levels ?? `${item.title} doesn't fit there: something would end up deeper than a subtask.`;
+}
+function levelsUnder(v: TrackerView, item: Item, level: Level): Map<ItemId, Level> | undefined {
+  const out = new Map<ItemId, Level>([[item.id, level]]);
+  for (const c of v.children(item.id)) {
+    const next = NEXT_LEVEL[level], sub = next && levelsUnder(v, c, next);
+    if (!sub) return undefined;
+    for (const [k, l] of sub) out.set(k, l);
+  }
+  return out;
+}
 
 export function addInto(target: Sessions, add: Sessions): Sessions {
   for (const k of Object.keys(add)) target[k] = (target[k] ?? 0) + (add[k] ?? 0);
