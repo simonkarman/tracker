@@ -179,10 +179,12 @@ function header() {
 
 /* ---------- ready ---------- */
 /** Where an item sits, as a short path: "Story › Aldous graves". */
-const pathOf = (i: Item) => v.ancestors(i).reverse().map((a) => esc(a.title)).join('<span class="psep">›</span>');
+/** An item's name. Epics are written in their own colour wherever they show up, so they stand out as epics. */
+const nameHtml = (i: Item, html = esc(i.title)) => (i.level === 'epic' ? `<span class="ep" style="--c:${esc(v.colorOf(i))}">${html}</span>` : html);
+const pathOf = (i: Item) => v.ancestors(i).reverse().map((a) => nameHtml(a)).join('<span class="psep">›</span>');
 function rrow(i: Item) {
   return `<li class="rr" style="--c:${colorOf(i)}"><button class="rmain" data-open="${esc(i.id)}">${stIcon(i)}
-      <span class="rtext"><span class="t">${i.level !== 'task' ? lvIcon(i.level) : ''}${esc(i.title)}</span><span class="path">${pathOf(i)}</span></span>
+      <span class="rtext"><span class="t">${lvIcon(i.level)}${esc(i.title)}</span><span class="path">${pathOf(i)}</span>${v.work(i.id).length ? `<span class="path">Every ${NEXT_LEVEL[i.level]} is done. Mark it done, or plan more.</span>` : ''}</span>
       <span class="est">${estMini(v.estimateOf(i))}</span></button>
     ${chatButton(i, 'go')}</li>`;
 }
@@ -194,11 +196,14 @@ function chatButton(i: Item, cls: string) {
 }
 function vReady() {
   if (!tracker.items.length) return `<p class="empty">The tracker is empty. Add an epic on the Board, or ask a harness to create items.</p>`;
-  const units = tracker.items.filter((i) => v.isUnit(i) && i.level !== 'saga' && i.level !== 'epic');
-  const byPath = (a: Item, b: Item) => pathOf(a).localeCompare(pathOf(b)) || a.position - b.position;
+  // Features and tasks without open work under them. When there is some, that shows instead, never both.
+  const units = tracker.items.filter((i) => (i.level === 'feature' || i.level === 'task') && v.work(i.id).every((c) => c.status === 'done'));
+  const key = (i: Item) => v.ancestors(i).reverse().map((a) => a.title).join(' › ');
+  const byPath = (a: Item, b: Item) => key(a).localeCompare(key(b)) || a.position - b.position;
   const doing = units.filter((i) => i.status === 'in_progress').sort(byPath);
   const ready = units.filter((i) => v.isReady(i)).filter((i) => filter === 'all' || (v.estimateOf(i)?.[filter] ?? 0) > 0 || i.sessionType === filter).sort(byPath);
   return `<div class="ready">
+    <p class="sub readyhelp">Work you can pick up now, because nothing it waits on is still open. A feature with open tasks shows as those tasks, not as the feature itself. Subtasks stay with their task.</p>
     ${doing.length ? `<section class="rsec doing"><h2>${IC.doing}In progress</h2><ul class="rlist">${doing.map(rrow).join('')}</ul></section>` : ''}
     <section class="rsec"><div class="bar-top"><h2 style="margin:0">Ready to start</h2><span class="sp"></span><button class="pill" data-filter="all" aria-pressed="${filter === 'all'}">All</button>${tracker.sessionTypes.map((t) => `<button class="pill" data-filter="${esc(t.id)}" aria-pressed="${filter === t.id}">${typeIcon(t.id)}${esc(t.name)}</button>`).join('')}</div>
     ${ready.length ? `<ul class="rlist">${ready.map(rrow).join('')}</ul>` : '<p class="sub">Nothing ready for this kind of session.</p>'}</section></div>`;
@@ -249,8 +254,8 @@ function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } |
   return `<div class="${cls}" id="row-${esc(i.id)}" style="--d:${d};--c:${colorOf(i)}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
     <button class="chev${has && !q ? '' : ' none'}" data-fold="${esc(i.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(i.title)}"${has && !q ? '' : ' tabindex="-1"'}>${IC.chev}</button>
     ${stIcon(i)}${num ? `<span class="num">${num}</span>` : ''}
-    <button class="tn" ${q ? `data-sfocus="${esc(i.id)}"` : `data-open="${esc(i.id)}"`}>${marked2(i.title, context ? '' : q)}</button>
-    <span class="tm">${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}${pct !== null ? `<span class="pct" title="${pg!.done} of ${pg!.total} done"><i style="--p:${pct}%"></i>${pct}%</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
+    <button class="tn" ${q ? `data-sfocus="${esc(i.id)}"` : `data-open="${esc(i.id)}"`}>${nameHtml(i, marked2(i.title, context ? '' : q))}</button>
+    <span class="tm">${rel?.dep.has(i.id) ? '<span class="reltag first">comes first</span>' : rel?.need.has(i.id) ? '<span class="reltag after">waits for it</span>' : ''}${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}${pct !== null ? `<span class="pct" title="${pg!.done} of ${pg!.total} done"><i style="--p:${pct}%"></i>${pct}%</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
       ${nd || nn ? `<button class="dep${openD ? ' open' : ''}" data-focus="${esc(i.id)}" aria-label="Dependencies of ${esc(i.title)}">${nd ? IC.in + nd : ''}${nn ? IC.out + nn : ''}</button>` : ''}</span>
     <button class="add${nx && !q ? '' : ' none'}" ${nx && !q ? `data-add="${esc(i.id)}" aria-label="Add ${nx}" title="Add ${nx}"` : 'tabindex="-1" aria-hidden="true"'}>${IC.plus}</button></div>`;
 }
@@ -311,8 +316,8 @@ function vBoard() {
         <span class="pillgroup" role="group" aria-label="Fold"><button class="pill" data-expand="all">Expand all</button><button class="pill" data-expand="none">Collapse all</button><button class="pill" data-expand="reset" title="Show what is in progress, fold the rest">Reset</button></span>
       </span>
       <button class="pill addepic" data-addroot aria-label="Add an epic">${IC.plus}<span>Epic</span></button></div>
-    ${f ? `<div class="focusbar"><b>${esc(f.title)}</b><span><i class="sw d"></i>waits on<i class="sw n"></i>needed by</span><span class="sp"></span><button class="btn" data-unfocus>Clear</button></div>` : ''}
-    <div class="tree" id="tree" role="tree">${treeHtml()}</div>
+    ${f ? `<div class="focusbar"><b>${nameHtml(f)}</b><span class="sub">${[f.dependsOn.filter((x) => v.get(x)).length && `waits on ${f.dependsOn.filter((x) => v.get(x)).length}`, v.dependents(f.id).length && `needed by ${v.dependents(f.id).length}`].filter(Boolean).join(' · ')}</span><span class="sp"></span><button class="btn" data-unfocus>Clear</button></div>` : ''}
+    <div class="tree${f ? ' rel' : ''}" id="tree" role="tree">${treeHtml()}</div>
     <div class="legend">${(['done', 'doing', 'ready', 'wait'] as Kind[]).map((k) => `<span><span class="st ${k}">${IC[k]}</span>${KIND[k]}</span>`).join('')}<span>${IC.in}waits on</span><span>${IC.out}needed by</span><span>${IC.ordered}ordered</span></div>`;
 }
 /** Leaves search, shows the item with its parents and its direct children, and highlights it. */
@@ -406,7 +411,7 @@ function drawTimeline() {
     const ob = own(ep) ?? sp, bx = X(minDate(ob.s, sp.s)), bw = Math.max(X(maxDate(ob.e, sp.e)) - bx, 40);
     out.unshift(`<div class="ebox" style="left:${bx - 6}px;top:${top}px;width:${bw + 12}px;height:${y - top + 4}px;--c:${colorOf(ep)}"></div>`);
     const epc = pctOf(ep);
-    out.push(`<button class="elab" style="left:${bx}px;top:${top + 6}px;--c:${colorOf(ep)}" data-open="${esc(ep.id)}"><span class="edot"></span>${esc(ep.title)}${epc !== null && epc > 0 && epc < 100 ? `<span class="bpc">${epc}%</span>` : ''}${v.runsPastPlannedEnd(ep) ? '<span class="w" title="Runs past planned end"></span>' : ''}</button>`);
+    out.push(`<button class="elab" style="left:${bx}px;top:${top + 6}px;--c:${colorOf(ep)}" data-open="${esc(ep.id)}">${nameHtml(ep)}${epc !== null && epc > 0 && epc < 100 ? `<span class="bpc">${epc}%</span>` : ''}${v.runsPastPlannedEnd(ep) ? '<span class="w" title="Runs past planned end"></span>' : ''}</button>`);
     y += 14;
   }
   const H = Math.max(y + 10, 160), months: string[] = [];
@@ -692,30 +697,34 @@ function childrenSection(i: Item) {
   if (!next || (!kids.length && !i.moreToCome)) return '';
   const row = (c: Item, n: number) => {
     const under = v.children(c.id), done = under.filter((x) => x.status === 'done').length;
-    return `<li${c.status === 'done' ? ' class="isdone"' : ''}>${stIcon(c)}${i.childOrder === 'ordered' ? `<span class="num">${n + 1}</span>` : ''}<button class="lb" data-open="${esc(c.id)}">${esc(c.title)}</button>${under.length ? `<span class="sub" title="${done} of ${under.length} ${NEXT_LEVEL[c.level]}s done">${done}/${under.length}</span>` : ''}</li>`;
+    return `<li${c.status === 'done' ? ' class="isdone"' : ''}>${stIcon(c)}${i.childOrder === 'ordered' ? `<span class="num">${n + 1}</span>` : ''}<button class="lb" data-open="${esc(c.id)}">${nameHtml(c)}</button>${under.length ? `<span class="sub" title="${done} of ${under.length} ${NEXT_LEVEL[c.level]}s done">${done}/${under.length}</span>` : ''}</li>`;
   };
   return `<div class="sec"><div class="sech"><h3>${cap(next)}s${kids.length ? ` <span class="kidcount">${kids.filter((c) => c.status === 'done').length} of ${kids.length} done</span>` : ''}</h3></div>
     <ul class="list kids">${kids.map(row).join('')}${i.moreToCome ? `<li class="moreli"><span class="st more">${IC.more}</span>More ${next}s to come</li>` : ''}</ul></div>`;
 }
+/** Whether the item panel shows every setting; remembered in this browser. */
+let detailsOpen = false, aiOpen = false;
+try { detailsOpen = localStorage.getItem('details') === '1'; } catch { /* storage unavailable */ }
 function drawer(id: string) {
   const i = v.get(id);
   if (!i) return;
-  if (drawerId !== id) inline = null;
+  if (drawerId !== id) { inline = null; aiOpen = false; }
+  else aiOpen = !!document.querySelector<HTMLDetailsElement>('.aibox')?.open;
   drawerId = id;
   const b = v.blockers(i), anc = v.ancestors(i).reverse(), fr = v.forecast(i), ce = v.childEstimate(i);
   const need = v.dependents(id), inh = anc.filter((a) => a.context);
-  const li = (x: Item, rm?: string) => `<li>${stIcon(x)}${lvIcon(x.level)}<button class="lb" data-open="${esc(x.id)}">${esc(x.title)}</button><span class="sub">${esc(v.root(x).title)}</span>${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
+  const li = (x: Item, rm?: string) => `<li>${stIcon(x)}${lvIcon(x.level)}<button class="lb" data-open="${esc(x.id)}">${nameHtml(x)}</button>${v.root(x) === x ? '' : `<span class="sub">${nameHtml(v.ancestors(x).find((a) => a.level === 'epic') ?? v.root(x))}</span>`}${rm ? `<button class="lb x2" data-undep="${esc(rm)}" aria-label="Remove dependency">${IC.x}</button>` : ''}</li>`;
   const opt = (val: string, label: string, cur?: string) => `<option value="${esc(val)}"${(cur ?? '') === val ? ' selected' : ''}>${esc(label)}</option>`;
   const ed = (field: string, shown: string, label: string) => inline === field ? inlineEditor(i, field)
     : `<button class="inl" data-inl="${field}" aria-label="Edit ${esc(label)}">${shown}<span class="pen">${IC.edit}</span></button>`;
-  const prop = (label: string, html: string) => `<div class="prop"><span class="pk">${label}</span><span class="pv">${html}</span></div>`;
+  const prop = (label: string, html: string) => `<div class="prop${html.includes('id="inlform"') ? ' wide' : ''}"><span class="pk">${label}</span><span class="pv">${html}</span></div>`;
   const inherited = i.parentId ? v.harnessOf(v.get(i.parentId)!) : undefined;
-  const props: string[] = [prop('Status', `<button class="btn sm stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button>${i.status === 'todo' ? `<span class="sub">${v.isReady(i) ? 'ready' : 'waiting'}</span>` : ''}`)];
+  const status = `<button class="btn sm stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button>${i.status === 'todo' ? `<span class="sub">${v.isReady(i) ? 'ready' : 'waiting'}</span>` : ''}`;
+  const props: string[] = [];
   if (i.level === 'task') props.push(prop('Session', `<select class="inlsel" data-fset="sessionType" aria-label="Session type">${opt('', '—', i.sessionType)}${tracker.sessionTypes.map((t) => opt(t.id, t.name, i.sessionType)).join('')}</select>`));
   if (i.level !== 'subtask') {
     props.push(prop('Harness', `<select class="inlsel" data-fset="harness" aria-label="Harness">${opt('', inherited ? `${hName(inherited.id)} (from ${v.get(inherited.from?.id ?? '')?.title ?? 'above'})` : 'None', i.harness)}${tracker.harnesses.filter((h) => appOf(h) || h.id === i.harness).map((h) => opt(h.id, h.name, i.harness)).join('')}</select>`));
     props.push(prop('Estimate', ed('estimate', estMini(i.estimate) || `<span class="sub">${v.estimateOf(i) && !i.estimate ? `${estMini(v.estimateOf(i))} by default` : 'None'}</span>`, 'estimate')));
-    if (fr && i.status !== 'done') props.push(prop('Forecast', `<span>${dr({ start: fr.start, end: fr.end })}</span>`));
     props.push(prop('Planned', ed('planned', dr(i.planned) || '<span class="sub">Not set</span>', 'planned dates')));
     props.push(prop('Actual', ed('actual', dr(i.actual) || '<span class="sub">Not started</span>', 'actual dates')));
   }
@@ -725,34 +734,53 @@ function drawer(id: string) {
   props.push(prop('Labels', ed('labels', i.labels.length ? i.labels.map((l) => `<span class="chip off">${esc(l)}</span>`).join(' ') : '<span class="sub">None</span>', 'labels')));
   const text = (field: string, title: string, val: string | undefined, empty: string) => `<div class="sec"><h3>${title}</h3>${inline === field ? inlineEditor(i, field)
     : `<button class="inl txt" data-inl="${field}" aria-label="Edit ${esc(title.toLowerCase())}">${val ? esc(val) : `<span class="sub">${empty}</span>`}<span class="pen">${IC.edit}</span></button>`}</div>`;
+  // The facts that matter at a glance; everything that can be set is behind Details.
+  const fact = (label: string, html: string) => `<span class="fact"><span class="sub">${label}</span> ${html}</span>`;
+  const facts = [
+    i.status === 'done' ? (i.actual.start ? fact('Done', dr(i.actual)) : '') : '',
+    i.status === 'in_progress' && i.actual.start ? fact('Since', dr({ start: i.actual.start })) : '',
+    i.status !== 'done' && fr && i.level !== 'subtask' ? (i.status === 'in_progress' ? fact('Forecast until', dr({ start: fr.end })) : fact('Forecast', dr(fr))) : '',
+    i.status !== 'done' && i.planned.start ? fact('Planned', dr(i.planned)) : '',
+    i.status !== 'done' && i.level !== 'subtask' && v.estimateOf(i) ? `<span class="fact" title="Estimate">${estMini(v.estimateOf(i))}</span>` : '',
+    ...i.labels.map((l) => `<span class="chip off">${esc(l)}</span>`),
+  ].join('');
+  const showDetails = detailsOpen || ['estimate', 'planned', 'actual', 'labels'].includes(inline ?? '');
+  const next = NEXT_LEVEL[i.level];
+  const waits = b.length || i.dependsOn.length;
   const body = `
-    <div class="acts2" style="margin:4px 0 14px">${chatButton(i, 'go primary')}${latestChat(i.sessions) ? `<button class="btn" data-start="${esc(i.id)}">${IC.plus}New chat</button>` : `<button class="btn" data-addchat="${esc(i.id)}">${IC.ext}Add chat link</button>`}${NEXT_LEVEL[i.level] ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus}${lvIcon(NEXT_LEVEL[i.level]!)}${esc(cap(NEXT_LEVEL[i.level]!))}</button>` : ''}${i.level !== 'saga' ? `<button class="btn" data-move="${esc(i.id)}">${IC.out}Move to…</button>` : ''}</div>
-    <div class="props">${props.join('')}</div>
+    <div class="pacts">${chatButton(i, 'go primary')}${latestChat(i.sessions) ? `<button class="btn" data-start="${esc(i.id)}">New chat</button>` : ''}${next ? `<button class="btn" data-add="${esc(i.id)}">${IC.plus}${esc(cap(next))}</button>` : ''}<span class="sp"></span>
+      <details class="pop"><summary class="btn" aria-label="More actions" title="More actions">${IC.dots}</summary><div class="popmenu">
+        ${i.level !== 'saga' ? `<button data-move="${esc(i.id)}">${IC.out}Move to…</button>` : ''}
+        <button data-deps="${esc(i.id)}">${IC.in}Set what it waits on…</button>
+        <button data-addchat="${esc(i.id)}">${IC.ext}Add a chat link…</button>
+        <button class="danger" data-delete="${esc(i.id)}">${IC.x}Delete this ${esc(i.level)}…</button></div></details></div>
+    <div class="glance">${status}${facts}<span class="sp"></span><button class="linkbtn dtoggle" data-details aria-expanded="${showDetails}">Details${IC.down}</button></div>
+    ${showDetails ? `<div class="props">${props.join('')}</div>` : ''}
     ${v.estimateWarning(i) ? `<div class="warn">${IC.warn}Children add up to ${esc(estWords(ce))}, over the estimate.</div>` : ''}
     ${v.runsPastPlannedEnd(i) ? `<div class="warn">${IC.warn}Runs past the planned end of ${esc(fmt(i.planned.end))}.</div>` : ''}
     ${text('description', 'Expected outcome', i.description, 'Not written yet. Click to write what this should deliver.')}
-    ${i.outcome || i.status !== 'todo' || inline === 'outcome' ? text('outcome', 'Actual outcome', i.outcome, 'Written when it is done.') : ''}
+    ${i.outcome || i.status === 'done' || inline === 'outcome' ? text('outcome', 'Actual outcome', i.outcome, 'Nothing written. Click to add what came out of it.') : ''}
     ${childrenSection(i)}
-    <div class="sec"><div class="sech"><h3>Waits on</h3><button class="btn sm" data-deps="${esc(i.id)}">${IC.in}${i.dependsOn.length ? 'Change' : 'Add'}</button></div>
-      ${b.length ? `<ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>` : '<p class="sub" style="margin:0">Nothing. Ready as soon as it is next.</p>'}</div>
-    ${need.length ? `<div class="sec"><h3>Needed by</h3><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}
+    ${waits || need.length ? `<div class="cols2">
+      ${waits ? `<div class="sec"><div class="sech"><h3>Waits on</h3><button class="btn sm" data-deps="${esc(i.id)}">Change</button></div>
+        ${b.length ? `<ul class="list">${b.map((x) => li(v.get(x.id)!, x.reason === 'depends on' ? x.id : undefined)).join('')}</ul>` : '<p class="sub" style="margin:0">All of it is done.</p>'}</div>` : ''}
+      ${need.length ? `<div class="sec"><div class="sech"><h3>Needed by</h3></div><ul class="list">${need.map((x) => li(x)).join('')}</ul></div>` : ''}</div>` : ''}
     ${i.links.length ? `<div class="sec"><h3>Links</h3><ul class="list">${i.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul></div>` : ''}
-    ${i.sessions.length ? `<div class="sec"><div class="sech"><h3>Chats</h3><button class="btn sm" data-addchat="${esc(i.id)}">${IC.plus}Add link</button></div><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
+    ${i.sessions.length ? `<div class="sec"><div class="sech"><h3>Chats</h3></div><ul class="list sessions">${[...i.sessions].reverse().map(sessionRow).join('')}</ul></div>` : ''}
     <div class="sec"><h3>Comments</h3>
       ${i.comments.length ? `<ol class="chat">${i.comments.map((c) => {
         const mine = isMine(c.author);
         return `<li class="msg${mine ? ' mine' : ''}"><span class="who2">${esc(authorName(c.author))} · ${esc(when(c.at))}<button class="cdel" data-delcomment="${esc(c.id)}" aria-label="Delete this comment" title="Delete">${IC.x}</button></span><div class="bubble">${esc(c.body)}</div></li>`;
       }).join('')}</ol>` : ''}
       <form class="composer" id="commentform"><textarea id="commentin" rows="1" placeholder="Write a comment…" aria-label="Comment"></textarea><button class="send" type="submit" aria-label="Send">${IC.send}</button></form></div>
-    ${i.level !== 'subtask' ? `<details${i.context || inline === 'context' ? ' open' : ''}><summary>Context for everything below</summary>${text('context', '', i.context, 'None. Click to add instructions for every session on this and below.').replace('<h3></h3>', '')}</details>` : ''}
-    ${inh.length ? `<details><summary>Inherited context</summary>${inh.map((a) => `<p class="ctx"><b>${esc(a.title)}</b> ${esc(a.context)}</p>`).join('')}</details>` : ''}
-    <details><summary>Session brief</summary><p><button class="btn" data-copy="brief-text">Copy</button></p><pre class="brief" id="brief-text">${esc(buildBrief(v, i))}</pre></details>
-    <div class="dfoot"><span class="sub">Version ${i.version} · changed ${esc(fmt(i.updatedAt.slice(0, 10), false))} by ${esc(authorName(i.updatedBy))}</span>
-      <button class="linkbtn danger" data-delete="${esc(i.id)}">Delete this ${esc(i.level)}…</button></div>`;
+    <details class="aibox"${inline === 'context' || aiOpen ? ' open' : ''}><summary>What the AI gets${i.context ? '<span class="sub">has its own context</span>' : ''}</summary>
+      ${i.level !== 'subtask' ? text('context', 'Context for this and everything below', i.context, 'None. Click to add instructions for every chat on this and below.') : ''}
+      ${inh.length ? `<div class="sec"><h3>Context from above</h3>${inh.map((a) => `<p class="ctx"><b>${nameHtml(a)}</b> ${esc(a.context)}</p>`).join('')}</div>` : ''}
+      <div class="sec"><div class="sech"><h3>Full session brief</h3><button class="btn sm" data-copy="brief-text">${IC.copy}Copy</button></div><pre class="brief" id="brief-text">${esc(buildBrief(v, i))}</pre></div></details>
+    <div class="dfoot"><span class="sub">Version ${i.version} · changed ${esc(fmt(i.updatedAt.slice(0, 10), false))} by ${esc(authorName(i.updatedBy))}</span></div>`;
   $('drawer').innerHTML = `
-    <div class="dh"><div style="flex:1;min-width:0">${anc.length ? `<nav class="crumbs" aria-label="Part of">${anc.map((a) => `<button data-open="${esc(a.id)}">${lvIcon(a.level)}<span>${esc(a.title)}</span></button>`).join('<span class="sep" aria-hidden="true">›</span>')}</nav>` : ''}
-      <div class="kindrow"><span class="kind">${lvIcon(i.level)}${cap(i.level)}</span><button class="idchip" data-copyid="${esc(i.id)}" title="Copy the id" aria-label="Copy the id ${esc(i.id)}">${esc(i.id)}${IC.copy}</button></div>
-      ${inline === 'title' ? inlineEditor(i, 'title') : `<h2><button class="inl ttl" data-inl="title" aria-label="Edit title">${esc(i.title)}<span class="pen">${IC.edit}</span></button></h2>`}</div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
+    <div class="dh"><div style="flex:1;min-width:0"><nav class="crumbs" aria-label="Part of">${anc.map((a) => `<button data-open="${esc(a.id)}">${lvIcon(a.level)}<span>${nameHtml(a)}</span></button><span class="sep" aria-hidden="true">›</span>`).join('')}<span>${lvIcon(i.level)}${cap(i.level)}</span><button class="idchip" data-copyid="${esc(i.id)}" title="Copy the id" aria-label="Copy the id ${esc(i.id)}">${esc(i.id)}${IC.copy}</button></nav>
+      ${inline === 'title' ? inlineEditor(i, 'title') : `<h2><button class="inl ttl" data-inl="title" aria-label="Edit title">${nameHtml(i)}<span class="pen">${IC.edit}</span></button></h2>`}</div><button class="x" data-close aria-label="Close">${IC.x}</button></div>
     <div class="db">${body}</div>`;
   document.body.classList.add('open');
   followOnBoard(id);
@@ -871,7 +899,7 @@ function openStart(id: string, keep = false) {
   const links = h && startLinks(h, prompt, DEVICE);
   const noKey = h && !myKey(h);
   $('dlg').innerHTML = `
-    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${v.ancestors(i).reverse().map((a) => `<span>${lvIcon(a.level)}${esc(a.title)}</span>`).join('<span class="sep" aria-hidden="true">›</span>')}</div><h2>${lvIcon(i.level)} ${esc(i.title)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+    <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><div class="crumbs">${v.ancestors(i).reverse().map((a) => `<span>${lvIcon(a.level)}${nameHtml(a)}</span>`).join('<span class="sep" aria-hidden="true">›</span>')}</div><h2>${lvIcon(i.level)} ${nameHtml(i)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <div class="facts"><span class="ink">${esc(h ? h.name : 'No harness')}</span>${dest ? `<span>${esc(dest)}</span>` : ''}<span class="est">${estMini(v.estimateOf(i))}</span></div>
     ${noKey ? `<div class="warn">${IC.warn}You have no ${esc(h!.name)} key yet. Add one under Access, then connect ${esc(h!.name)} to the tracker.</div>` : ''}
     ${apps.length > 1 ? `<div class="pills" style="margin:12px 0 0" aria-label="Harness">${apps.map((x) => `<button class="pill" data-sharness="${esc(x.id)}" aria-pressed="${x.id === h?.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}
@@ -928,7 +956,7 @@ function drawMoves(q: string) {
     const l = levelsAfterMove(v, i, pid);
     if (typeof l === 'string' || pid === i.parentId || !title.toLowerCase().includes(q)) return;
     const to = l.get(i.id)!;
-    rows.push(`<button class="mv" style="--d:${q ? 0 : d}" data-moveto="${esc(pid ?? '')}">${icon}<span class="dt">${esc(title)}</span>${q && pid ? `<span class="sub">${esc(v.ancestors(v.get(pid)!).map((a) => a.title)[0] ?? '')}</span>` : ''}${to !== i.level ? `<span class="sub">becomes ${to === 'epic' ? 'an' : 'a'} ${to}</span>` : ''}</button>`);
+    rows.push(`<button class="mv" style="--d:${q ? 0 : d}" data-moveto="${esc(pid ?? '')}">${icon}<span class="dt">${pid ? nameHtml(v.get(pid)!) : esc(title)}</span>${q && pid && v.get(pid)!.parentId ? `<span class="sub">${nameHtml(v.get(v.get(pid)!.parentId!)!)}</span>` : ''}${to !== i.level ? `<span class="sub">becomes ${to === 'epic' ? 'an' : 'a'} ${to}</span>` : ''}</button>`);
   };
   row(null, 0, 'Top of the tracker', '');
   const walk = (pid: string | null, d: number) => { for (const c of v.children(pid)) { row(c.id, d, c.title, lvIcon(c.level)); walk(c.id, d + 1); } };
@@ -1064,7 +1092,7 @@ function drawDeps() {
       const why = depBlock(i, x), on = depSel.has(x.id);
       rows.push(`<div class="dr${why ? ' off' : ''}${on ? ' on' : ''}" style="--d:${d}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
         <button class="chev${has && !q ? '' : ' none'}" data-depfold="${esc(x.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(x.title)}"${has && !q ? '' : ' tabindex="-1"'}>${IC.chev}</button>
-        <label><input type="checkbox" data-deppick="${esc(x.id)}"${on ? ' checked' : ''}${why ? ' disabled' : ''}>${stIcon(x)}${lvIcon(x.level)}<span class="dt">${esc(x.title)}</span>${why ? `<span class="sub">${esc(why)}</span>` : ''}</label></div>`);
+        <label><input type="checkbox" data-deppick="${esc(x.id)}"${on ? ' checked' : ''}${why ? ' disabled' : ''}>${stIcon(x)}${lvIcon(x.level)}<span class="dt">${nameHtml(x)}</span>${why ? `<span class="sub">${esc(why)}</span>` : ''}</label></div>`);
       if (has && ex) walk(x.id, d + 1);
     }
   };
@@ -1257,7 +1285,7 @@ const closeDrawer = () => { location.hash = view; };
 function addDialog(pid: string | null) {
   const p = pid ? v.get(pid) : undefined;
   const level: Level = p ? NEXT_LEVEL[p.level]! : 'epic';
-  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1">${p ? `<div class="crumbs">${[...v.ancestors(p).reverse(), p].map((a) => `<span>${lvIcon(a.level)}${esc(a.title)}</span>`).join('<span class="sep" aria-hidden="true">›</span>')}</div>` : ''}<h2>${lvIcon(level)} New ${esc(level)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
+  $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1">${p ? `<div class="crumbs">${[...v.ancestors(p).reverse(), p].map((a) => `<span>${lvIcon(a.level)}${nameHtml(a)}</span>`).join('<span class="sep" aria-hidden="true">›</span>')}</div>` : ''}<h2>${lvIcon(level)} New ${esc(level)}</h2></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <form class="form" id="addform" data-parent="${esc(pid ?? '')}" data-level="${esc(level)}">
       <label>Title<input name="title" required maxlength="80" autocomplete="off" placeholder="Two or three words"></label>
       <label>Expected outcome <span class="sub">(optional)</span><textarea name="description" rows="3" placeholder="Make: … Why: … Where: …"></textarea></label>
@@ -1283,7 +1311,7 @@ async function createItem(pid: string | null, level: Level, fields: Partial<Item
 
 function sessionRow(s: Item['sessions'][number]) {
   const l = s.url ? chatLink(s.url, DEVICE) : undefined;
-  return `<li class="srow"><span class="est">${typeIcon(s.type)}</span><span class="smain"><span>${s.kind === 'plan' ? 'Planning · ' : ''}${esc(hName(s.harness))}${s.user && s.user !== currentEmail() ? ` (${esc(nameOf(s.user))})` : ''} · ${esc(when(s.startedAt))}</span><span class="sub">${s.endedAt ? `ended ${esc(when(s.endedAt))}` : 'open'}</span></span>
+  return `<li class="srow"><span class="est">${typeIcon(s.type)}</span><span class="smain" title="${s.endedAt ? `Ended ${esc(when(s.endedAt))}` : 'Still open'}"><span>${s.kind === 'plan' ? 'Planning · ' : ''}${esc(hName(s.harness))}${s.user && s.user !== currentEmail() ? ` (${esc(nameOf(s.user))})` : ''} · ${esc(when(s.startedAt))}</span></span>
     <span class="slinks">${l ? `<a class="btn sm" ${linkAttrs(l.href)}>${IC.ext}${esc(l.label)}</a>${l.web ? `<a class="btn sm" href="${esc(l.web)}" target="_blank" rel="noopener">Browser</a>` : ''}` : ''}<button class="btn sm" data-slink="${esc(s.id)}"${l ? ' aria-label="Change link"' : ''}>${l ? IC.edit : 'Add link'}</button></span></li>`;
 }
 /** Adds a chat's link to an item, whether or not an AI ever started a session on it. */
@@ -1330,8 +1358,9 @@ function bindEvents() {
     const target = e.target as HTMLElement;
     if (target.closest('[data-menu]')) { setMenu(!$('menu').classList.contains('on')); return; }
     setMenu(false);
+    for (const d of document.querySelectorAll<HTMLDetailsElement>('.pop[open]')) if (!target.closest('.pop summary')) d.open = false;
     if (hideMenu && !target.closest('.hidewrap')) closeHideMenu();
-    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-hidelevel],[data-hideall],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-addchat],[data-move],[data-moveto],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
+    const t = target.closest<HTMLElement>('[data-open],[data-view],[data-filter],[data-tl],[data-fold],[data-add],[data-addroot],[data-focus],[data-unfocus],[data-hidedone],[data-hidelevel],[data-details],[data-hideall],[data-expand],[data-close],[data-copy],[data-start],[data-stype],[data-closedlg],[data-settings],[data-addtype],[data-addharness],[data-undep],[data-delete],[data-showdel],[data-restore],[data-logout],[data-invite],[data-resend],[data-status],[data-setstatus],[data-deps],[data-depfold],[data-savedeps],[data-slink],[data-addchat],[data-move],[data-moveto],[data-unlink],[data-copyid],[data-nomore],[data-sharness],[data-editharness],[data-nick],[data-sfocus],[data-inl],[data-inlcancel],[data-delcomment],[data-addkey],[data-kinfo],[data-rmkey],[data-newkey],[data-revokekey],[data-delharness],[data-addline],[data-line],[data-delline],[data-forget],[data-backupnow],[data-settingstab],[data-boardtools],[data-launchcopy],[data-addmoment],[data-rmmoment],[data-dlbackup],[data-rsbackup],[data-rmbackup],#scrim,#dlgscrim');
     if (!t || !tracker) return;
     const ds = t.dataset;
     if (ds.copy) { await copyFrom(t, ds.copy); return; }
@@ -1429,6 +1458,11 @@ function bindEvents() {
     if ('addroot' in ds) { addDialog(null); return; }
     if (ds.focus) { focusId = focusId === ds.focus ? null : ds.focus; render(); return; }
     if ('unfocus' in ds) { focusId = null; render(); return; }
+    if ('details' in ds && drawerId) {
+      detailsOpen = !detailsOpen;
+      try { localStorage.setItem('details', detailsOpen ? '1' : '0'); } catch { /* storage unavailable */ }
+      drawer(drawerId); return;
+    }
     if ('hidedone' in ds) { hideMenu = !hideMenu; render(); return; }
     if (ds.hidelevel || ds.hideall) {
       const l = ds.hidelevel as Level | undefined;
@@ -1679,6 +1713,8 @@ function bindEvents() {
     }
     if (t.id === 'boardsearch' && e.key === 'Escape') { boardQuery = ''; (t as HTMLInputElement).value = ''; $('tree').innerHTML = treeHtml(); return; }
     if (e.key !== 'Escape') return;
+    const pop = document.querySelector<HTMLDetailsElement>('.pop[open]');
+    if (pop) { pop.open = false; pop.querySelector('summary')!.focus(); return; }
     if (hideMenu) { closeHideMenu(); document.querySelector<HTMLElement>('[data-hidedone]')?.focus(); return; }
     if ($('dlg').classList.contains('on')) { if (!dlgLock) closeDialog(); return; }
     if (document.body.classList.contains('open')) closeDrawer();
