@@ -1,5 +1,5 @@
 import {
-  NEXT_LEVEL, TrackerView, appOf, appOfUrl, isShareLink, levelsAfterMove, moreToComeDefault, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
+  NEXT_LEVEL, TrackerView, appOf, appOfUrl, isShareLink, levelsAfterMove, moreToComeDefault, rollsUp, newDeletionId, newItemId, sessionId as makeSessionId, parseSessionId, todayIso,
   type Author, type DeletedEntry, type Item, type Level,
 } from '@tracker/core';
 import { VersionConflict, type Store } from './store/store.ts';
@@ -273,7 +273,7 @@ export class TrackerService {
       sid = makeSessionId(id, cur.sessions.length + 1);
       next.sessions.push({ id: sid, harness, ...(this.user ? { user: this.user } : {}), type, startedAt: nowIso(), ...(link ? { url: link } : {}) });
     }
-    if (next.status === 'todo') { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
+    if (next.status === 'todo' && !rollsUp(next.level)) { next.status = 'in_progress'; next.actual = { ...next.actual, start: next.actual.start ?? this.today }; }
     next.version = cur.version + 1;
     await this.save(next, cur.version);
     return { item: next, sessionId: sid, view: await this.view() };
@@ -353,6 +353,9 @@ function setLevel(item: Item, level: Level) {
 }
 
 function applyPatch(item: Item, patch: ItemPatch, today: string) {
+  if (patch.status !== undefined && rollsUp(item.level)) {
+    throw new UserError(`The status of ${item.level === 'epic' ? 'an epic' : 'a saga'} can't be set: it follows from what is under it. It is done when all of that is done and moreToCome is off.`);
+  }
   const before = item.status;
   Object.assign(item, patch);
   // null clears a field, e.g. { harness: null } to inherit the harness again.

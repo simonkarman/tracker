@@ -21,8 +21,13 @@ Sagas and subtasks are optional. The level only says how deep an item sits.
 - A **session** is one AI chat on an item. Every level can have them. The owner starts and guides it.
 
 ## Status
-\`todo\`, \`in_progress\` or \`done\`. A parent never takes its status from its children.
-\`start_session\` puts a \`todo\` item in progress; every other change needs the owner's go.
+\`todo\`, \`in_progress\` or \`done\`. You set it on features, tasks and subtasks; a feature or
+task never takes it from its children. For a **saga** or **epic** the tracker works it out, and it can't be set:
+- \`done\`: every child is done and \`moreToCome\` is off;
+- \`todo\`: it has no children, or all of them are \`todo\`;
+- \`in_progress\`: anything else.
+
+\`start_session\` puts any other \`todo\` item in progress; every other change needs the owner's go.
 
 ## Ready or waiting
 The tracker works this out. A \`todo\` item is **waiting** while one of these isn't done:
@@ -137,6 +142,7 @@ Only when the owner says so. Put your proposals for these together, and write th
 3. **Lessons.** Something that also holds for similar work goes in the parent's \`context\`; something for one
    other item goes in that item's \`description\`. Often there is nothing.
 4. **Status.** \`done\` when the expected outcome is there. Otherwise it stays in progress.
+   A saga's or epic's status follows from its children, so skip this there.
 
 Then call \`end_session(sessionId)\`, and name one good next item from \`list_ready\`.
 `,
@@ -149,5 +155,5 @@ const OLD_IDS: Record<string, string> = {
   fields: 'write', 'new-item': 'plan', 'plan-session': 'plan', 'finish-session': 'finish',
 };
 
-export const FRAMEWORK: Framework = { version: '0.5.0', guides };
+export const FRAMEWORK: Framework = { version: '0.5.1', guides };
 export const guideById = (id: string) => guides.find((g) => g.id === (OLD_IDS[id] ?? id));

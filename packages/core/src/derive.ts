@@ -1,4 +1,4 @@
-import type { HarnessId, Item, ItemId, Level, Sessions, SessionType, Tracker, WeekCapacity } from './model.ts';
+import type { HarnessId, Item, ItemId, DateRange, Level, Sessions, SessionType, Status, Tracker, WeekCapacity } from './model.ts';
 import { addDays, mondayOf, maxDate, minDate } from './dates.ts';
 import { NEXT_LEVEL } from './ids.ts';
 
@@ -17,14 +17,27 @@ export class TrackerView {
   private forecastCache?: Map<ItemId, { s: number; e: number }>;
   private capacityCache?: Map<number, { avail: Sessions; used: Sessions }>;
 
-  constructor(readonly tracker: Tracker, readonly today: string) {
-    for (const i of tracker.items) this.byId.set(i.id, i);
-    for (const i of tracker.items) {
+  /** The tracker, with the status of every saga and epic worked out. */
+  readonly tracker: Tracker;
+
+  constructor(tracker: Tracker, readonly today: string) {
+    const items = tracker.items.map((i) => (rollsUp(i.level) ? { ...i } : i));
+    this.tracker = { ...tracker, items };
+    for (const i of items) this.byId.set(i.id, i);
+    for (const i of items) {
       const list = this.kids.get(i.parentId) ?? [];
       list.push(i);
       this.kids.set(i.parentId, list);
     }
     for (const list of this.kids.values()) list.sort((a, b) => a.position - b.position);
+    // Epics first: a saga's status follows from theirs.
+    for (const level of ['epic', 'saga'] as const) for (const i of items) if (i.level === level) i.status = this.rolledUpStatus(i);
+  }
+  /** Done when all children are and no more are to come, to do when none has started, else in progress. */
+  private rolledUpStatus(i: Item): Status {
+    const kids = this.children(i.id);
+    if (kids.every((c) => c.status === 'todo')) return 'todo';
+    return !i.moreToCome && kids.every((c) => c.status === 'done') ? 'done' : 'in_progress';
   }
 
   get(id: ItemId): Item | undefined { return this.byId.get(id); }
@@ -220,13 +233,24 @@ export class TrackerView {
     if (e < 0) return undefined;
     return { start: maxDate(this.weekStart(s), this.today), end: addDays(this.weekStart(e), 6) };
   }
+  /** When an item actually ran. For a saga or epic, what isn't set by hand follows from its children. */
+  actualOf(i: Item): DateRange {
+    if (!rollsUp(i.level)) return i.actual;
+    const kids = this.children(i.id).map((c) => this.actualOf(c));
+    const starts = kids.flatMap((d) => d.start ?? []), ends = kids.flatMap((d) => d.end ?? []);
+    return {
+      start: i.actual.start ?? (starts.length ? starts.reduce(minDate) : undefined),
+      end: i.actual.end ?? (i.status === 'done' && ends.length ? ends.reduce(maxDate) : undefined),
+    };
+  }
   /**
    * When an item runs, for the timeline. The start and the end are picked separately: the actual date, else
    * the planned one, else what follows from the work under it and the forecast.
    */
   dates(i: Item): { start: string; end: string; startFrom: DateSource; endFrom: DateSource } | undefined {
+    const actual = this.actualOf(i);
     const pick = (k: 'start' | 'end'): [string, DateSource] | undefined =>
-      i.actual[k] ? [i.actual[k]!, 'actual'] : i.planned[k] ? [i.planned[k]!, 'planned'] : undefined;
+      actual[k] ? [actual[k]!, 'actual'] : i.planned[k] ? [i.planned[k]!, 'planned'] : undefined;
     let s = pick('start'), e = pick('end');
     if (!s || !e) {
       const under = this.work(i.id).map((c) => this.dates(c)).filter((d) => d !== undefined);
@@ -256,6 +280,9 @@ export class TrackerView {
 
 /** Colours for epics and sagas in the timeline. */
 export const EPIC_COLORS = ['#14a08b', '#8a6fcb', '#3f86c7', '#d4588c', '#cf7a34', '#6aa232', '#3a94ad', '#c98f2e', '#6b7d8c', '#a4865e'];
+
+/** Whether the status follows from the children instead of being set: sagas and epics. */
+export const rollsUp = (level: Level): boolean => level === 'saga' || level === 'epic';
 
 /** Whether a new item expects more children by default: only sagas and epics. */
 export const moreToComeDefault = (level: Item['level']): boolean => level === 'saga' || level === 'epic';

@@ -1,5 +1,5 @@
 import {
-  FRAMEWORK, HARNESS_APPS, NEXT_LEVEL, TrackerView, addDays, appOf, buildBrief, chatLink, latestChat, levelsAfterMove, maxDate, minDate, startLinks, todayIso, toDate,
+  FRAMEWORK, HARNESS_APPS, NEXT_LEVEL, TrackerView, addDays, appOf, buildBrief, chatLink, latestChat, levelsAfterMove, maxDate, minDate, rollsUp, startLinks, todayIso, toDate,
   type DeletedEntry, type Device, type Harness, type Item, type Level, type Sessions, type Tracker,
 } from '@tracker/core';
 import { marked } from 'marked';
@@ -77,8 +77,8 @@ export async function startApp(config: WebConfig) {
 
 async function reload() {
   const r = await api.tracker();
-  tracker = r.tracker;
-  v = new TrackerView(tracker, today());
+  v = new TrackerView(r.tracker, today());
+  tracker = v.tracker;
   $('title').textContent = tracker.name;
   document.title = tracker.name;
   paintIcon(tracker.icon);
@@ -188,7 +188,7 @@ function chatButton(i: Item, cls: string) {
 /** Shows with a small example board which items the Ready page lists, and why the others are not there. */
 function readyHelp() {
   const row = (d: number, level: Level, k: Kind, title: string, why: string, shows = false) => `<li class="${shows ? 'shows' : ''}" style="--d:${d}">
-    <span class="st ${k}" title="${KIND[k]}">${IC[k]}</span>${lvIcon(level)}<span class="t">${title}</span><span class="why">${shows ? `<b>${IC.check}Shows</b>` : ''}${why}</span></li>`;
+    ${rollsUp(level) ? '' : `<span class="st ${k}" title="${KIND[k]}">${IC[k]}</span>`}${lvIcon(level)}<span class="t">${title}</span><span class="why">${shows ? `<b>${IC.check}Shows</b>` : ''}${why}</span></li>`;
   $('dlg').innerHTML = `<div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h2>What is ready to start?</h2><p class="sub" style="margin:0">Work you can pick up now: nothing it waits on is still open. An example board:</p></div><button class="x" data-closedlg aria-label="Close">${IC.x}</button></div>
     <ul class="readyex">
       ${row(0, 'epic', 'ready', 'Treasure map', 'epics never show')}
@@ -271,7 +271,7 @@ function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } |
   const pct = pg && pg.done > 0 && pg.done < pg.total ? Math.min(99, Math.max(1, Math.round((pg.done / pg.total) * 100))) : null;
   return `<div class="${cls}" id="row-${esc(i.id)}" style="--d:${d};--c:${colorOf(i)}" role="treeitem" aria-level="${d + 1}"${has ? ` aria-expanded="${ex}"` : ''}>
     <button class="chev${has && !q ? '' : ' none'}" data-fold="${esc(i.id)}" aria-expanded="${ex}" aria-label="${ex ? 'Fold' : 'Unfold'} ${esc(i.title)}"${has && !q ? '' : ' tabindex="-1"'}>${IC.chev}</button>
-    ${stIcon(i)}${num ? `<span class="num">${num}</span>` : ''}
+    ${rollsUp(i.level) ? '' : stIcon(i)}${num ? `<span class="num">${num}</span>` : ''}
     <button class="tn" ${q ? `data-sfocus="${esc(i.id)}"` : `data-open="${esc(i.id)}"`}>${marked2(i.title, context ? '' : q)}</button>
     <span class="tm">${rel?.dep.has(i.id) ? '<span class="reltag first">comes first</span>' : rel?.need.has(i.id) ? '<span class="reltag after">waits for it</span>' : ''}${i.childOrder === 'ordered' && has ? `<span class="st" title="Ordered" style="color:var(--mute)">${IC.ordered}</span>` : ''}${pct !== null ? `<span class="pct" title="${pg!.done} of ${pg!.total} done"><i style="--p:${pct}%"></i>${pct}%</span>` : ''}<span class="est">${i.level === 'subtask' ? '' : estMini(v.estimateOf(i))}</span>
       ${nd || nn ? `<button class="dep${openD ? ' open' : ''}" data-focus="${esc(i.id)}" aria-label="Dependencies of ${esc(i.title)}">${nd ? IC.in + nd : ''}${nn ? IC.out + nn : ''}</button>` : ''}</span>
@@ -739,17 +739,20 @@ function drawer(id: string) {
     : `<button class="inl" data-inl="${field}" aria-label="Edit ${esc(label)}">${shown}<span class="pen">${IC.edit}</span></button>`;
   const prop = (label: string, html: string) => `<div class="prop${html.includes('id="inlform"') ? ' wide' : ''}"><span class="pk">${label}</span><span class="pv">${html}</span></div>`;
   const inherited = i.parentId ? v.harnessOf(v.get(i.parentId)!) : undefined;
-  const status = `<button class="btn sm stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button>${i.status === 'todo' ? `<span class="sub">${v.isReady(i) ? 'ready' : 'waiting'}</span>` : ''}`;
+  const ready = i.status === 'todo' ? `<span class="sub">${v.isReady(i) ? 'ready' : 'waiting'}</span>` : '', actual = v.actualOf(i);
+  // A saga's or epic's status follows from its children: shown in the details, not something to set.
+  const status = rollsUp(i.level) ? '' : `<button class="btn sm stbtn" data-status="${esc(i.id)}" aria-label="Change status, now ${esc(STATUS[i.status])}">${stIcon(i)}${esc(STATUS[i.status])}${IC.down}</button>${ready}`;
   const props: string[] = [];
+  if (rollsUp(i.level)) props.push(prop('Status', `<span class="rollst" title="Follows from what is under it">${stIcon(i)}${esc(STATUS[i.status])}${ready}</span>`));
   if (i.level === 'task') props.push(prop('Session', `<select class="inlsel" data-fset="sessionType" aria-label="Session type">${opt('', '—', i.sessionType)}${tracker.sessionTypes.map((t) => opt(t.id, t.name, i.sessionType)).join('')}</select>`));
   if (i.level !== 'subtask') {
     props.push(prop('Harness', `<select class="inlsel" data-fset="harness" aria-label="Harness">${opt('', inherited ? `${hName(inherited.id)} (from ${v.get(inherited.from?.id ?? '')?.title ?? 'above'})` : 'None', i.harness)}${tracker.harnesses.filter((h) => appOf(h) || h.id === i.harness).map((h) => opt(h.id, h.name, i.harness)).join('')}</select>`));
     props.push(prop('Estimate', ed('estimate', estMini(i.estimate) || `<span class="sub">${v.estimateOf(i) && !i.estimate ? `${estMini(v.estimateOf(i))} by default` : 'None'}</span>`, 'estimate')));
     props.push(prop('Planned', ed('planned', dr(i.planned) || '<span class="sub">Not set</span>', 'planned dates')));
-    props.push(prop('Actual', ed('actual', dr(i.actual) || '<span class="sub">Not started</span>', 'actual dates')));
+    props.push(prop('Actual', ed('actual', dr(i.actual) || (dr(actual) && `<span class="sub">${dr(actual)}</span>`) || '<span class="sub">Not started</span>', 'actual dates')));
   }
   if (NEXT_LEVEL[i.level] && (v.children(i.id).length || i.level !== 'task')) props.push(prop('Children', `<select class="inlsel" data-fset="childOrder" aria-label="Order of the children">${opt('unordered', 'Any order', i.childOrder)}${opt('ordered', 'In order', i.childOrder)}</select>`));
-  if (NEXT_LEVEL[i.level] && i.status !== 'done') props.push(prop('More to come', `<label class="tog"><input type="checkbox" data-fset="moreToCome"${i.moreToCome ? ' checked' : ''}><span>More ${esc(NEXT_LEVEL[i.level]!)}s expected</span></label>`));
+  if (NEXT_LEVEL[i.level] && (i.status !== 'done' || rollsUp(i.level))) props.push(prop('More to come', `<label class="tog"><input type="checkbox" data-fset="moreToCome"${i.moreToCome ? ' checked' : ''}><span>More ${esc(NEXT_LEVEL[i.level]!)}s expected</span></label>`));
   if (!i.parentId) props.push(prop('Colour', `<input class="inlcolor" type="color" data-fset="color" value="${esc(v.colorOf(i))}" aria-label="Colour">`));
   props.push(prop('Labels', ed('labels', i.labels.length ? i.labels.map((l) => `<span class="chip off">${esc(l)}</span>`).join(' ') : '<span class="sub">None</span>', 'labels')));
   const text = (field: string, title: string, val: string | undefined, empty: string) => `<div class="sec"><h3>${title}</h3>${inline === field ? inlineEditor(i, field)
@@ -757,8 +760,8 @@ function drawer(id: string) {
   // The facts that matter at a glance; everything that can be set is behind Details.
   const fact = (label: string, html: string) => `<span class="fact"><span class="sub">${label}</span> ${html}</span>`;
   const facts = [
-    i.status === 'done' ? (i.actual.start ? fact('Done', dr(i.actual)) : '') : '',
-    i.status === 'in_progress' && i.actual.start ? fact('Since', dr({ start: i.actual.start })) : '',
+    i.status === 'done' ? (actual.start ? fact('Done', dr(actual)) : '') : '',
+    i.status === 'in_progress' && actual.start ? fact(rollsUp(i.level) ? 'Started' : 'Since', dr({ start: actual.start })) : '',
     i.status !== 'done' && fr && i.level !== 'subtask' ? (i.status === 'in_progress' ? fact('Forecast until', dr({ start: fr.end })) : fact('Forecast', dr(fr))) : '',
     i.status !== 'done' && i.planned.start ? fact('Planned', dr(i.planned)) : '',
     i.status !== 'done' && i.level !== 'subtask' && v.estimateOf(i) ? `<span class="fact" title="Estimate">${estMini(v.estimateOf(i))}</span>` : '',

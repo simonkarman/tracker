@@ -307,7 +307,11 @@ test('a chat link can be added to any item, and the AI that starts next joins it
   const joined = JSON.parse((await call(h, 'get_item', { id: epic.id })).text);
   assert.equal(joined.sessions.length, 1);
   assert.equal(joined.sessions[0].url, url);
-  assert.equal(joined.status, 'in_progress');
+  // An epic's status follows from what is under it, so a session or an update doesn't change it.
+  assert.equal(joined.status, 'todo');
+  const set = await call(h, 'update_item', { id: epic.id, fields: { status: 'done' } });
+  assert.equal(set.isError, true);
+  assert.match(set.text, /can't be set/);
   // A next chat is a new session; its link, pasted afterwards, goes on that session.
   await call(h, 'start_session', { itemId: epic.id });
   const b = JSON.parse((await post({ url: 'https://claude.ai/chat/00000000-0000-4000-8000-000000000000' })).body!);

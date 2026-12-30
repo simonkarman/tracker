@@ -291,6 +291,7 @@ details summary{cursor:pointer;font-size:14px;font-weight:600;min-height:36px;di
 /* ---------- status ---------- */
 .stbtn .st{display:inline-flex}
 .stbtn>.icon:last-child{color:var(--mute)}
+.rollst{display:inline-flex;align-items:center;gap:6px}
 .stopts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0 4px}
 .stopt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 6px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:500 14px Inter,system-ui,sans-serif;cursor:pointer;min-height:84px;justify-content:center}
 .stopt:hover{border-color:var(--ink)}

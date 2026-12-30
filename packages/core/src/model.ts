@@ -20,7 +20,10 @@ export type Author = string;
 /** Saga and subtask are optional extra levels; epic, feature and task are the core. */
 export type Level = 'saga' | 'epic' | 'feature' | 'task' | 'subtask';
 
-/** Set by hand only. A parent never takes its status from its children. */
+/**
+ * Set by hand on features, tasks and subtasks. On sagas and epics TrackerView works it out from their
+ * children; what is stored there is ignored.
+ */
 export type Status = 'todo' | 'in_progress' | 'done';
 
 /** A kind of work session, configured by Simon. Car and desk are the first two. */
@@ -180,7 +183,7 @@ export interface Framework {
 /**
  * MCP tools, in two groups. Guide tools teach; data tools read and change the tracker.
  *   Guides:   list_guides(), read_guide(id)
- *   Sessions: start_session(itemId, sessionType) -> brief + sessionId (any level; marks the item in progress)
+ *   Sessions: start_session(itemId, sessionType) -> brief + sessionId (any level; marks a todo feature, task or subtask in progress)
  *             link_session(sessionId, url)  -- link back to the chat
  *             end_session(sessionId)
  *   Items:    get_item(id), find_items(query), list_ready(sessionType?)
