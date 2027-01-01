@@ -263,8 +263,9 @@ function trow(i: Item, d: number, rel: { dep: Set<string>; need: Set<string> } |
   const has = q ? v.children(i.id).length > 0 : hasKids(i);
   const p = i.parentId ? v.get(i.parentId) : undefined;
   const num = p && p.childOrder === 'ordered' && i.level !== 'subtask' ? v.work(p.id).indexOf(i) + 1 : null;
-  const nd = i.dependsOn.length, nn = v.dependents(i.id).length;
   const openD = i.dependsOn.some((x) => v.get(x) && v.get(x)!.status !== 'done');
+  // Once everything it waits on is done, the row no longer shows that it waited.
+  const nd = openD ? i.dependsOn.length : 0, nn = v.dependents(i.id).length;
   const cls = ['tr', i.level, drawerId === i.id ? 'sel' : '', i.status === 'done' ? 'done' : '', rel?.dep.has(i.id) ? 'isdep' : '', rel?.need.has(i.id) ? 'isneed' : '', focusId === i.id ? 'focus' : '', context ? 'ctxrow' : '', flashId === i.id ? 'flash' : ''].join(' ');
   const nx = NEXT_LEVEL[i.level], ex = q ? true : open.has(i.id);
   const pg = has && !ex && i.status !== 'done' ? v.progress(i) : undefined;
